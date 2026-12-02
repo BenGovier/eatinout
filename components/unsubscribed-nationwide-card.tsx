@@ -3,6 +3,10 @@
 import Image from "next/image"
 import { Button } from "@/components/ui/button"
 import { SignedOutFavouriteButton } from "@/components/signed-out-favourite-button"
+import {
+  WeeklyAvailabilityBadge,
+  getOfferWeeklyAvailability,
+} from "@/components/weekly-claim/weekly-availability-badge"
 
 interface Offer {
   title: string
@@ -25,8 +29,10 @@ export function UnsubscribedNationwideCard({ name, image, offersCount, firstOffe
     return match ? match[0] : firstOffer.title.substring(0, 15)
   }
 
+  const firstOfferWeekly = getOfferWeeklyAvailability(firstOffer)
+
   const getRemainingCount = () => {
-    if (!firstOffer?.totalCodes) return null
+    if (firstOfferWeekly || !firstOffer?.totalCodes) return null
     const remaining = firstOffer.totalCodes - (firstOffer.codesRedeemed || 0)
     return remaining > 0 ? remaining : null
   }
@@ -49,6 +55,11 @@ export function UnsubscribedNationwideCard({ name, image, offersCount, firstOffe
               <div className="bg-[#eb221c] text-white font-semibold text-xs px-2 py-1">
                 {discount}
               </div>
+              {firstOfferWeekly && (
+                <div className="flex items-center bg-white px-2 py-1">
+                  <WeeklyAvailabilityBadge availability={firstOfferWeekly} variant="text" />
+                </div>
+              )}
               {remaining && (
                 <div className="bg-white text-[#eb221c] font-medium text-xs px-2 py-1">
                   {remaining} left!

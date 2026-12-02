@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { generateSlug } from "@/lib/utils";
+import { getWeeklyAvailabilityMap } from "@/lib/weekly-availability";
 
 const weekOrder = [
   "Monday",
@@ -67,7 +68,7 @@ const RESTAURANT_SELECT =
   "*, restaurant_areas(area_id), restaurant_categories(category_id), restaurant_images(image_url, display_order), restaurant_menu_pdfs(pdf_url, display_order)";
 
 const OFFER_SELECT =
-  "id, title, description, valid_days, valid_hours, start_date, expiry_date, status, is_deactivated, restaurant_id, is_pinned, pinned_at, created_at, terms, associated_id, booking_requirement, is_unlimited, max_redemption_limit, redeem_count, current_period_count, recurring_type, recurring_start_date, last_reset_date";
+  "id, title, description, valid_days, valid_hours, start_date, expiry_date, status, is_deactivated, restaurant_id, is_pinned, pinned_at, created_at, terms, associated_id, booking_requirement, is_unlimited, max_redemption_limit, redeem_count, current_period_count, recurring_type, recurring_start_date, last_reset_date, run_until_further";
 
 // Supabase row -> same shape the old Mongoose doc had, so the code below stays unchanged
 // (cuisine / opening_hours / price_range are read only if those columns exist)
@@ -125,6 +126,7 @@ function toLegacyOffer(o: any) {
     recurringType: o.recurring_type,
     recurringStartDate: o.recurring_start_date,
     lastResetDate: o.last_reset_date,
+    runUntilFurther: o.run_until_further,
   };
 }
 
@@ -396,6 +398,23 @@ export async function getPublicRestaurantDetailByRouteParam(
         ? restaurant.menuPdfUrls
         : [],
     };
+
+    const weeklyAvailability = await getWeeklyAvailabilityMap(
+      sortedActiveOffers.map((offer: any) => ({
+        id: offer._id.toString(),
+        recurring_type: offer.recurringType,
+        max_redemption_limit: offer.maxRedemptionLimit,
+        is_unlimited: offer.isUnlimited,
+        expiry_date: offer.expiryDate,
+        run_until_further: offer.runUntilFurther,
+        status: offer.status,
+        is_deactivated: offer.deactivated,
+      }))
+    );
+    for (const offer of formattedRestaurant.offers as Array<Record<string, any>>) {
+      const value = weeklyAvailability.get(offer.id);
+      if (value) offer.weeklyAvailability = value;
+    }
 
     return { success: true, restaurant: formattedRestaurant };
   } catch (dbError: unknown) {

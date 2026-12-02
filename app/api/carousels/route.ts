@@ -1,6 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getStorageUrl } from "@/lib/storage-url";
+import { getWeeklyAvailabilityMap, type WeeklyAvailabilityOfferInput } from "@/lib/weekly-availability";
+
+type WeeklyInputEntry = { input: WeeklyAvailabilityOfferInput; payload: Record<string, any> };
+
+function trackWeeklyInput(entries: WeeklyInputEntry[], o: any, payload: Record<string, any>) {
+  entries.push({
+    input: {
+      id: String(o._id),
+      recurring_type: o.recurringType,
+      max_redemption_limit: o.maxRedemptionLimit,
+      is_unlimited: o.isUnlimited,
+      expiry_date: o.expiryDate,
+      run_until_further: o.runUntilFurther,
+      status: o.status,
+      is_deactivated: o.deactivated,
+    },
+    payload,
+  });
+  return payload;
+}
 
 // Mongo serialized Dates as ISO (...000Z); keep the same format
 const toIso = (v: any) => (v ? new Date(v).toISOString() : v);
@@ -66,7 +86,7 @@ const RESTAURANT_SELECT =
   "*, restaurant_areas(area_id), restaurant_categories(category_id), restaurant_images(image_url, display_order), restaurant_tags(tag_id), restaurant_area_pins(area_id, is_pinned, priority, pinned_at)";
 
 const OFFER_SELECT =
-  "id, restaurant_id, title, start_date, expiry_date, status, is_deactivated, max_redemption_limit, redeem_count, is_unlimited, valid_days, valid_hours, is_pinned, pinned_at, created_at, offer_tags(tag_id)";
+  "id, restaurant_id, title, start_date, expiry_date, status, is_deactivated, max_redemption_limit, redeem_count, is_unlimited, valid_days, valid_hours, is_pinned, pinned_at, created_at, recurring_type, run_until_further, offer_tags(tag_id)";
 
 /* ---------------- row mappers (Supabase -> old Mongo shape) ---------------- */
 
@@ -143,10 +163,13 @@ function mapOfferRow(o: any) {
     isPinned: o.is_pinned,
     pinnedAt: o.pinned_at,
     createdAt: o.created_at,
+    recurringType: o.recurring_type,
+    runUntilFurther: o.run_until_further,
   };
 }
 
 export async function GET(req: NextRequest) {
+  const weeklyInputs: WeeklyInputEntry[] = [];
   try {
     const { searchParams } = new URL(req.url);
 
@@ -395,7 +418,7 @@ export async function GET(req: NextRequest) {
             data: {
               ...restRestaurant,
               _id: restaurant._id.toString(),
-              offers: offers.map((o: any) => ({
+              offers: offers.map((o: any) => trackWeeklyInput(weeklyInputs, o, {
                 id: o._id.toString(),
                 title: o.title,
                 tags: o.tags || [],
@@ -406,7 +429,7 @@ export async function GET(req: NextRequest) {
                 codesRedeemed: o.redeemCount,
                 isUnlimited: o.isUnlimited,
                 expiresAt: toIso(o.expiryDate),
-              })),
+              } as Record<string, any>)),
             },
           };
         })
@@ -427,6 +450,12 @@ export async function GET(req: NextRequest) {
             : carousel.globalOrder,
       };
     });
+
+    const availability = await getWeeklyAvailabilityMap(weeklyInputs.map((entry) => entry.input));
+    for (const { input, payload } of weeklyInputs) {
+      const value = availability.get(input.id);
+      if (value) payload.weeklyAvailability = value;
+    }
 
     return NextResponse.json({
       success: true,

@@ -3,6 +3,7 @@
 import useSWR from "swr"
 import { cn } from "@/lib/utils"
 import type { ClaimPreview } from "./types"
+import { getWeeklyAvailabilityLabel } from "@/lib/weekly-availability-shared"
 
 export type AvailabilityView =
   | { kind: "available"; remaining: number; total: number }
@@ -57,8 +58,7 @@ export function describeAvailability(preview: ClaimPreview | null | undefined): 
 export function useWeeklyAvailability(offerId: string | null | undefined, enabled: boolean) {
   const key = enabled && offerId ? claimPreviewKey(offerId) : null
   const { data, error, mutate } = useSWR(key, fetchAvailability, {
-    revalidateOnFocus: true,
-    refreshInterval: 60_000,
+    revalidateOnFocus: false,
     dedupingInterval: 5_000,
     shouldRetryOnError: false,
   })
@@ -73,9 +73,16 @@ interface WeeklyAvailabilityProps {
   compact?: boolean
   onRetry?: () => void
   className?: string
+  replenishesMonday?: boolean
 }
 
-export function WeeklyAvailability({ view, compact = false, onRetry, className }: WeeklyAvailabilityProps) {
+export function WeeklyAvailability({
+  view,
+  compact = false,
+  onRetry,
+  className,
+  replenishesMonday = false,
+}: WeeklyAvailabilityProps) {
   if (view.kind === "hidden") return null
 
   if (view.kind === "available") {
@@ -84,7 +91,8 @@ export function WeeklyAvailability({ view, compact = false, onRetry, className }
     return (
       <span role="status" className={cn("flex w-full flex-col gap-1.5", className)}>
         <span className={cn("font-bold text-primary", compact ? "text-sm" : "text-base")}>
-          {isLast ? "Last voucher available!" : `Only ${view.remaining} vouchers left this week`}
+          {getWeeklyAvailabilityLabel({ state: "available", remaining: view.remaining, total: view.total })?.text ??
+            (isLast ? "Last voucher available!" : `${view.remaining} vouchers left this week`)}
         </span>
         <span className="block h-1 w-full overflow-hidden rounded-full bg-primary/15" aria-hidden="true">
           <span className="block h-full rounded-full bg-primary" style={{ width: `${percent}%` }} />
@@ -98,7 +106,9 @@ export function WeeklyAvailability({ view, compact = false, onRetry, className }
 
   const message =
     view.kind === "sold_out"
-      ? "All claimed this week"
+      ? replenishesMonday
+        ? "All claimed this week \u2014 more Monday"
+        : "All claimed this week"
       : view.kind === "paused"
         ? "More vouchers coming soon"
         : view.kind === "already_claimed"

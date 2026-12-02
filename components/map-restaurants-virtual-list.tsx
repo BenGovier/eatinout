@@ -5,6 +5,10 @@ import Image from "next/image";
 import { Heart, Tag } from "lucide-react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "@/lib/utils";
+import {
+  WeeklyAvailabilityBadge,
+  getOfferWeeklyAvailability,
+} from "@/components/weekly-claim/weekly-availability-badge";
 
 /** Roughly 7 rows of 3 — below this, plain grid is cheaper than window virtualization. */
 export const MAP_LIST_VIRTUAL_THRESHOLD = 21;
@@ -65,13 +69,18 @@ const MapRestaurantGridCard = memo(function MapRestaurantGridCard({
   onHeartClick: (e: MouseEvent, id: string, name: string) => void;
 }) {
   const offers =
-    restaurant.offers?.map((offer) => ({
-      discount: offer.title,
-      unlimited: !offer.totalCodes,
-      remainingCount: offer.totalCodes
-        ? offer.totalCodes - (offer.codesRedeemed || 0)
-        : undefined,
-    })) || [];
+    restaurant.offers?.map((offer) => {
+      const weeklyAvailability = getOfferWeeklyAvailability(offer);
+      return {
+        discount: offer.title,
+        unlimited: !offer.totalCodes,
+        remainingCount:
+          !weeklyAvailability && offer.totalCodes
+            ? offer.totalCodes - (offer.codesRedeemed || 0)
+            : undefined,
+        weeklyAvailability,
+      };
+    }) || [];
   const heroOffer = offers[0];
 
   return (
@@ -98,7 +107,11 @@ const MapRestaurantGridCard = memo(function MapRestaurantGridCard({
               <div className="bg-[#eb221c] px-2 py-1 text-xs font-semibold text-white">
                 {heroOffer?.discount}
               </div>
-              {!heroOffer?.unlimited &&
+              {heroOffer?.weeklyAvailability ? (
+                <div className="flex items-center bg-white px-2 py-1">
+                  <WeeklyAvailabilityBadge availability={heroOffer.weeklyAvailability} variant="text" />
+                </div>
+              ) : !heroOffer?.unlimited &&
                 (heroOffer?.remainingCount && heroOffer.remainingCount > 0 ? (
                   <div className="bg-white px-2 py-1 text-xs font-medium text-[#eb221c]">
                     {heroOffer.remainingCount} left!
@@ -199,7 +212,13 @@ const MapRestaurantGridCard = memo(function MapRestaurantGridCard({
                     <span className="whitespace-nowrap text-[10px] font-medium text-gray-700">
                       {offer.discount}
                     </span>
-                    {!offer.unlimited &&
+                    {offer.weeklyAvailability ? (
+                      <WeeklyAvailabilityBadge
+                        availability={offer.weeklyAvailability}
+                        variant="text"
+                        className="text-[10px]"
+                      />
+                    ) : !offer.unlimited &&
                       (offer.remainingCount && offer.remainingCount > 0 ? (
                         <span className="whitespace-nowrap text-[10px] text-gray-400">
                           {offer.remainingCount} left

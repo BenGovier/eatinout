@@ -40,6 +40,10 @@ import Image from "next/image"
 import { toast } from "react-toastify"
 import { useAuth } from "@/context/auth-context"
 import { redirectSignedOutToJoin } from "@/lib/join-href"
+import {
+  WeeklyAvailabilityBadge,
+  getOfferWeeklyAvailability,
+} from "@/components/weekly-claim/weekly-availability-badge"
 import { WelcomeLocationModal } from "@/components/welcome-location-modal"
 
 type Category = {
@@ -1468,11 +1472,16 @@ export default function RestaurantsPage() {
                   ? getAreaNames(restaurant.area, metaState.areas)
                   : restaurant.location
 
-                const offers = restaurant.offers?.map(offer => ({
-                  discount: offer.title,
-                  unlimited: !offer.totalCodes,
-                  remainingCount: offer.totalCodes ? offer.totalCodes - (offer.codesRedeemed || 0) : undefined
-                })) || []
+                const offers = restaurant.offers?.map(offer => {
+                  const weeklyAvailability = getOfferWeeklyAvailability(offer)
+                  return {
+                    discount: offer.title,
+                    unlimited: !offer.totalCodes,
+                    remainingCount:
+                      !weeklyAvailability && offer.totalCodes ? offer.totalCodes - (offer.codesRedeemed || 0) : undefined,
+                    weeklyAvailability,
+                  }
+                }) || []
                 //Helper: Check if coming soon (0 or undefined)
                 const heroOffer = offers[0]
                 const isHeroComingSoon = heroOffer && !heroOffer.unlimited &&
@@ -1557,6 +1566,9 @@ export default function RestaurantsPage() {
                         <p className="mt-auto line-clamp-1 pt-0.5 text-[12px] font-semibold leading-snug text-[#eb221c] sm:text-[13px]">
                           {heroOffer.discount}
                         </p>
+                      )}
+                      {heroOffer?.weeklyAvailability && (
+                        <WeeklyAvailabilityBadge availability={heroOffer.weeklyAvailability} variant="text" className="text-[11px]" />
                       )}
                       {offerCount > 0 && (
                         <p className={`text-[11px] font-medium text-gray-500 ${heroOffer?.discount ? "" : "mt-auto"}`}>

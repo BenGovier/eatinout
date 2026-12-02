@@ -8,6 +8,10 @@ import Image from "next/image";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { toast } from "react-toastify";
+import {
+    WeeklyAvailabilityBadge,
+    getOfferWeeklyAvailability,
+} from "@/components/weekly-claim/weekly-availability-badge";
 
 export default function FavoriteRestaurantsPage() {
     const { isAuthenticated, user } = useAuth();
@@ -137,7 +141,8 @@ export default function FavoriteRestaurantsPage() {
 
                         // Calculate remaining count for first offer
                         const firstOffer = offers[0];
-                        const remainingCount = firstOffer?.totalCodes
+                        const firstOfferWeekly = getOfferWeeklyAvailability(firstOffer);
+                        const remainingCount = !firstOfferWeekly && firstOffer?.totalCodes
                             ? firstOffer.totalCodes - (firstOffer.codesRedeemed || 0)
                             : undefined;
 
@@ -180,6 +185,11 @@ export default function FavoriteRestaurantsPage() {
                                                 <div className="bg-[#eb221c] text-white font-semibold text-xs px-2 py-1">
                                                     {firstOffer.title}
                                                 </div>
+                                                {firstOfferWeekly && (
+                                                    <div className="bg-white px-2 py-1 flex items-center">
+                                                        <WeeklyAvailabilityBadge availability={firstOfferWeekly} variant="text" />
+                                                    </div>
+                                                )}
                                                 {!firstOffer.isUnlimited && !firstOffer.runUntilFurther && remainingCount && remainingCount > 0 && (
                                                     <div className="bg-white text-[#eb221c] font-medium text-xs px-2 py-1">
                                                         {remainingCount} left!
@@ -230,7 +240,8 @@ export default function FavoriteRestaurantsPage() {
                                             <div className="overflow-x-auto scrollbar-hide -mx-3 px-3">
                                                 <div className="flex items-center gap-1.5">
                                                     {offers.map((offer: any, index: number) => {
-                                                        const offerRemaining = offer.totalCodes
+                                                        const offerWeekly = getOfferWeeklyAvailability(offer);
+                                                        const offerRemaining = !offerWeekly && offer.totalCodes
                                                             ? offer.totalCodes - (offer.codesRedeemed || 0)
                                                             : undefined;
                                                         const isUnlimited = offer.isUnlimited || offer.runUntilFurther || !offer.totalCodes;

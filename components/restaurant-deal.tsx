@@ -8,6 +8,11 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { buildJoinHref, buildSignInHref, offerReturnUrl } from "@/lib/join-href"
 import { WeeklyAvailability, useWeeklyAvailability } from "@/components/weekly-claim/weekly-availability"
+import {
+  WeeklyAvailabilityBadge,
+  getOfferWeeklyAvailability,
+} from "@/components/weekly-claim/weekly-availability-badge"
+import { isWeeklyAllocationBlocked } from "@/lib/weekly-availability-shared"
 
 interface Deal {
   id: string
@@ -58,6 +63,8 @@ interface OfferActionProps {
   onRetryAccess?: () => void
   isLoading: string | null
   loggedOutLabel?: string
+  /** Fetch live availability on mount. Only the single open detail sheet should enable this. */
+  liveAvailability?: boolean
 }
 
 export const PREMIUM_TRIAL_LINE = "30 days free, then £4.99/month. Cancel anytime."
@@ -99,13 +106,14 @@ export function OfferAction({
   onRetryAccess,
   isLoading,
   loggedOutLabel = "Unlock this offer",
+  liveAvailability = false,
 }: OfferActionProps) {
   const { isAuthenticated, authLoading } = useAuth()
   const pathname = usePathname()
   const isSignedOut = !authLoading && !isAuthenticated
   const { view: availability, retry: retryAvailability } = useWeeklyAvailability(
     deal.id,
-    !isSignedOut && showsWeeklyAvailability(deal, canViewFullTerms, premiumAccess)
+    liveAvailability && !isSignedOut && showsWeeklyAvailability(deal, canViewFullTerms, premiumAccess)
   )
 
   if (isSignedOut) {
@@ -144,9 +152,18 @@ export function OfferAction({
     )
   }
 
+  const serverAvailability = getOfferWeeklyAvailability(deal)
   const availabilityLine =
-    availability.kind === "hidden" ? null : (
-      <WeeklyAvailability view={availability} onRetry={retryAvailability} />
+    availability.kind === "hidden" ? (
+      serverAvailability ? (
+        <WeeklyAvailabilityBadge availability={serverAvailability} variant="text" className="text-sm" />
+      ) : null
+    ) : (
+      <WeeklyAvailability
+        view={availability}
+        onRetry={retryAvailability}
+        replenishesMonday={serverAvailability?.state === "sold_out" && serverAvailability.replenishesMonday}
+      />
     )
 
   if (canViewFullTerms && premiumAccess === "denied") {
@@ -166,7 +183,11 @@ export function OfferAction({
   }
 
   // Nothing can be claimed: say why instead of offering a button that will fail.
-  if (availability.kind === "sold_out" || availability.kind === "paused") {
+  if (
+    availability.kind === "sold_out" ||
+    availability.kind === "paused" ||
+    (availability.kind === "hidden" && isWeeklyAllocationBlocked(serverAvailability))
+  ) {
     return (
       <div className="rounded-xl border border-lines bg-soft-bg/60 px-4 py-3 text-center">{availabilityLine}</div>
     )
@@ -225,10 +246,7 @@ export function RestaurantOfferCard({ deal, onView, premiumAccess, style }: Rest
   const daysSummary = summariseValidDays(deal.validDays)
   const isLocked = premiumAccess === "denied"
   const { isAuthenticated, user } = useAuth()
-  const { view: availability } = useWeeklyAvailability(
-    deal.id,
-    showsWeeklyAvailability(deal, isAuthenticated && user?.role === "user", premiumAccess)
-  )
+  const weeklyAvailability = getOfferWeeklyAvailability(deal)
 
   return (
     <button
@@ -288,7 +306,7 @@ export function RestaurantOfferCard({ deal, onView, premiumAccess, style }: Rest
           </span>
         )}
 
-        <WeeklyAvailability view={availability} compact className="mt-1" />
+        <WeeklyAvailabilityBadge availability={weeklyAvailability} variant="text" className="mt-1 text-sm" />
 
         <span className="mt-1 inline-flex items-center gap-0.5 text-sm font-semibold text-primary">
           View offer

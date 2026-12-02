@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query"
 import { memo } from "react"
 import { CategorySection } from "./CategorySection"
 import { RestaurantCard } from "./restaurant-card2"
+import { getOfferWeeklyAvailability } from "./weekly-claim/weekly-availability-badge"
 
 interface Offer {
   id: string
@@ -135,10 +136,13 @@ export const AuthCarouselList = memo(function AuthCarouselList({
                 const discount = offer.title
                 const remaining = offer.totalCodes ? offer.totalCodes - (offer.codesRedeemed || 0) : null
 
+                const weeklyAvailability = getOfferWeeklyAvailability(offer)
                 return {
                   discount,
                   unlimited: !offer.totalCodes,
-                  remainingCount: offer.totalCodes && remaining && remaining > 0 ? remaining : undefined
+                  remainingCount:
+                    !weeklyAvailability && offer.totalCodes && remaining && remaining > 0 ? remaining : undefined,
+                  weeklyAvailability,
                 }
               }) || []
 

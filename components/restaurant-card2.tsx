@@ -3,11 +3,13 @@
 import Image from "next/image"
 import { Button } from "@/components/ui/button"
 import { Tag, Heart,Clock } from "lucide-react"
+import { getWeeklyAvailabilityLabel, type WeeklyAvailability } from "@/lib/weekly-availability-shared"
 
 interface Offer {
   discount: string
   unlimited?: boolean
   remainingCount?: number
+  weeklyAvailability?: WeeklyAvailability
 }
 
 interface RestaurantCardProps {
@@ -51,7 +53,9 @@ export function RestaurantCard({
     if (heroOffer.remainingCount === 1) return "Only 1 left!"
     return `${heroOffer.remainingCount} left!`
   }
-  const remainingText = getRemainingText()
+  const heroWeekly = heroOffer?.weeklyAvailability
+  const heroWeeklyLabel = getWeeklyAvailabilityLabel(heroWeekly)
+  const remainingText = heroWeekly ? null : getRemainingText()
   const cardWidth = isLarger ? "w-[260px]" : "w-[240px]"
 
   return (
@@ -75,6 +79,16 @@ export function RestaurantCard({
                 {getRemainingText()}
               </div>
             )} */}
+            {heroWeeklyLabel && (
+              <div
+                className={`bg-white font-medium text-xs px-2 py-1 flex items-center gap-1 ${
+                  heroWeeklyLabel.tone === "highlight" ? "text-[#eb221c]" : "text-gray-500"
+                }`}
+              >
+                {heroWeeklyLabel.tone === "muted" && <Clock className="h-3 w-3" aria-hidden="true" />}
+                {heroWeeklyLabel.text}
+              </div>
+            )}
             {!heroOffer?.unlimited && remainingText && (
               remainingText === "comingSoon" ? (
                 <div className="bg-white text-gray-500 font-medium text-xs px-2 py-1 flex items-center gap-1">
@@ -132,10 +146,11 @@ export function RestaurantCard({
                 //     : offer.remainingCount > 0
                 //       ? offer.remainingCount
                 //       : null
-                const isComingSoon = !offer.unlimited && 
+                const weeklyLabel = getWeeklyAvailabilityLabel(offer.weeklyAvailability)
+                const isComingSoon = !offer.weeklyAvailability && !offer.unlimited &&
                 (typeof offer.remainingCount !== "number" || offer.remainingCount <= 0)
             
-                const remaining = !offer.unlimited && 
+                const remaining = !offer.weeklyAvailability && !offer.unlimited && 
                   typeof offer.remainingCount === "number" && 
                   offer.remainingCount > 0
                     ? offer.remainingCount
@@ -150,6 +165,15 @@ export function RestaurantCard({
                     {remaining !== null && (
                       <span className="text-[10px] text-gray-400 whitespace-nowrap">
                         {remaining} left
+                      </span>
+                    )}
+                    {weeklyLabel && (
+                      <span
+                        className={`text-[10px] whitespace-nowrap ${
+                          weeklyLabel.tone === "highlight" ? "text-[#eb221c]" : "text-gray-500"
+                        }`}
+                      >
+                        {weeklyLabel.text}
                       </span>
                     )}
                     {isComingSoon && (

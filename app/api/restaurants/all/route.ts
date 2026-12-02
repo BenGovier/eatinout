@@ -5,6 +5,7 @@ import {
   isRestaurantDistanceFilterMiles,
 } from "@/lib/constants";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { getWeeklyAvailabilityMap } from "@/lib/weekly-availability";
 import {
   parseMealTimeRange,
   parseValidHours,
@@ -77,7 +78,7 @@ const RESTAURANT_EMBEDS_MAP_LIST =
 const RESTAURANT_EMBEDS_FULL = `${RESTAURANT_EMBEDS_MAP_LIST}, restaurant_area_pins(area_id, is_pinned, priority, pinned_at)`;
 
 const OFFER_COLUMNS_MAP_LIST =
-  "id, title, valid_days, valid_hours, start_date, expiry_date, status, is_deactivated, restaurant_id, redeem_count, max_redemption_limit, is_unlimited, is_pinned, pinned_at, created_at, current_period_count, recurring_type, recurring_start_date, last_reset_date";
+  "id, title, valid_days, valid_hours, start_date, expiry_date, status, is_deactivated, restaurant_id, redeem_count, max_redemption_limit, is_unlimited, is_pinned, pinned_at, created_at, current_period_count, recurring_type, recurring_start_date, last_reset_date, run_until_further";
 
 const OFFER_COLUMNS_FULL = `${OFFER_COLUMNS_MAP_LIST}, associated_id`;
 
@@ -149,6 +150,36 @@ function mapRestaurantRow(r: any) {
   };
 }
 
+/** One batched lookup for the offers actually returned on this page. */
+async function attachWeeklyAvailabilityToPayload(restaurants: any[], offersRaw: any[]) {
+  const rawById = new Map<string, any>(offersRaw.map((o) => [String(o._id), o]));
+  const inputs = restaurants.flatMap((r: any) =>
+    (r.offers ?? []).flatMap((offer: any) => {
+      const raw = rawById.get(String(offer.id));
+      return raw
+        ? [{
+            id: String(raw._id),
+            recurring_type: raw.recurringType,
+            max_redemption_limit: raw.maxRedemptionLimit,
+            is_unlimited: raw.isUnlimited,
+            expiry_date: raw.expiryDate,
+            run_until_further: raw.runUntilFurther,
+            status: raw.status,
+            is_deactivated: raw.deactivated,
+          }]
+        : [];
+    }),
+  );
+  const availability = await getWeeklyAvailabilityMap(inputs);
+  if (availability.size === 0) return;
+  for (const r of restaurants) {
+    for (const offer of r.offers ?? []) {
+      const value = availability.get(String(offer.id));
+      if (value) offer.weeklyAvailability = value;
+    }
+  }
+}
+
 function mapOfferRow(o: any) {
   return {
     _id: o.id as string,
@@ -170,6 +201,7 @@ function mapOfferRow(o: any) {
     recurringType: o.recurring_type,
     recurringStartDate: o.recurring_start_date,
     lastResetDate: o.last_reset_date,
+    runUntilFurther: o.run_until_further,
     associatedId: o.associated_id,
   };
 }
@@ -831,6 +863,8 @@ export async function GET(request: Request) {
       areaFilter && areaFilter !== "all"
         ? areaOfferCounts[areaFilter] || 0
         : null;
+
+    await attachWeeklyAvailabilityToPayload(restaurantsPayload, offersRaw);
 
     const response = NextResponse.json({
       success: true,

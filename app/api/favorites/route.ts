@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import { cookies } from "next/headers";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getStorageUrl } from "@/lib/storage-url";
+import { getWeeklyAvailabilityMap } from "@/lib/weekly-availability";
 
 export async function GET(request: NextRequest) {
   try {
@@ -96,7 +97,7 @@ export async function GET(request: NextRequest) {
       supabaseAdmin
         .from("offers")
         .select(
-          "id, restaurant_id, title, description, start_date, expiry_date, redeem_count, max_redemption_limit, is_unlimited, valid_days, discount_percentage, offer_type"
+          "id, restaurant_id, title, description, start_date, expiry_date, redeem_count, max_redemption_limit, is_unlimited, valid_days, discount_percentage, offer_type, recurring_type, run_until_further"
         )
         .in("restaurant_id", validRestIds)
         .eq("status", "active")
@@ -152,6 +153,25 @@ export async function GET(request: NextRequest) {
         offerType: o.offer_type,
       });
     });
+
+    const weeklyAvailability = await getWeeklyAvailabilityMap(
+      (offersRes.data || []).map((o: any) => ({
+        id: String(o.id),
+        recurring_type: o.recurring_type,
+        max_redemption_limit: o.max_redemption_limit,
+        is_unlimited: o.is_unlimited,
+        expiry_date: o.expiry_date,
+        run_until_further: o.run_until_further,
+        status: "active",
+        is_deactivated: false,
+      }))
+    );
+    for (const offers of offersByRest.values()) {
+      for (const offer of offers) {
+        const value = weeklyAvailability.get(String(offer.id));
+        if (value) offer.weeklyAvailability = value;
+      }
+    }
 
     // 4. Assemble final restaurant payload matching MongoDB format
     const restaurantsWithOffers = restaurants.map((restaurant: any) => {

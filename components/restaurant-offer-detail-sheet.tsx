@@ -153,6 +153,7 @@ export function RestaurantOfferDetailSheet({
           onUnlock={onUnlock}
           onRetryAccess={onRetryAccess}
           isLoading={isLoading}
+          liveAvailability
         />
       </div>
     </>

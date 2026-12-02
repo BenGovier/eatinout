@@ -1957,6 +1957,10 @@ import {
   MAP_LIST_VIRTUAL_THRESHOLD,
   MapRestaurantsVirtualList,
 } from "@/components/map-restaurants-virtual-list";
+import {
+  WeeklyAvailabilityBadge,
+  getOfferWeeklyAvailability,
+} from "@/components/weekly-claim/weekly-availability-badge";
 
 const UserLocationMap = dynamic(
   () => import("@/components/user-location-map"),
@@ -3292,13 +3296,18 @@ export default function MapPage() {
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                 {visibleRestaurants.map((restaurant) => {
                   const offers =
-                    restaurant.offers?.map((offer) => ({
-                      discount: offer.title,
-                      unlimited: !offer.totalCodes,
-                      remainingCount: offer.totalCodes
-                        ? offer.totalCodes - (offer.codesRedeemed || 0)
-                        : undefined,
-                    })) || [];
+                    restaurant.offers?.map((offer) => {
+                      const weeklyAvailability = getOfferWeeklyAvailability(offer);
+                      return {
+                        discount: offer.title,
+                        unlimited: !offer.totalCodes,
+                        remainingCount:
+                          !weeklyAvailability && offer.totalCodes
+                            ? offer.totalCodes - (offer.codesRedeemed || 0)
+                            : undefined,
+                        weeklyAvailability,
+                      };
+                    }) || [];
                   const heroOffer = offers[0];
 
                   return (
@@ -3334,7 +3343,11 @@ export default function MapPage() {
                               {offers[0].remainingCount} left!
                             </div>
                           )} */}
-                              {!heroOffer?.unlimited &&
+                              {heroOffer?.weeklyAvailability ? (
+                                <div className="bg-white px-2 py-1 flex items-center">
+                                  <WeeklyAvailabilityBadge availability={heroOffer.weeklyAvailability} variant="text" />
+                                </div>
+                              ) : !heroOffer?.unlimited &&
                                 (heroOffer?.remainingCount &&
                                   heroOffer.remainingCount > 0 ? (
                                   <div className="bg-white text-[#eb221c] font-medium text-xs px-2 py-1">
@@ -3462,7 +3475,13 @@ export default function MapPage() {
                                       <span className="text-[10px] font-medium text-gray-700 whitespace-nowrap">
                                         {offer.discount}
                                       </span>
-                                      {!offer.unlimited &&
+                                      {offer.weeklyAvailability ? (
+                                        <WeeklyAvailabilityBadge
+                                          availability={offer.weeklyAvailability}
+                                          variant="text"
+                                          className="text-[10px]"
+                                        />
+                                      ) : !offer.unlimited &&
                                         (offer.remainingCount &&
                                           offer.remainingCount > 0 ? (
                                           <span className="text-[10px] text-gray-400 whitespace-nowrap">

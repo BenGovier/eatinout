@@ -5,6 +5,10 @@ import Image from "next/image"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { MapPin, Lock, ChevronRight, ChevronLeft } from "lucide-react"
+import {
+  WeeklyAvailabilityBadge,
+  getOfferWeeklyAvailability,
+} from "@/components/weekly-claim/weekly-availability-badge"
 
 type Category = {
   id: string
@@ -217,7 +221,13 @@ export const RestaurantListingCard = memo(({
                   variant="outline"
                   className="border-[#DC3545] text-[#DC3545] bg-[#FFF5F5] text-xs font-medium px-2.5 py-1 whitespace-nowrap flex-shrink-0"
                 >
-                  {currentOffer.codesRedeemed !== undefined
+                  {getOfferWeeklyAvailability(currentOffer) ? (
+                    <WeeklyAvailabilityBadge
+                      availability={getOfferWeeklyAvailability(currentOffer)!}
+                      variant="text"
+                      className="text-xs"
+                    />
+                  ) : currentOffer.codesRedeemed !== undefined
                     ? `${currentOffer.totalCodes - currentOffer.codesRedeemed} left`
                     : `${currentOffer.totalCodes} left`}
                 </Badge>

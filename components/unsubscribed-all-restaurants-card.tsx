@@ -3,6 +3,10 @@
 import Image from "next/image"
 import { Tag,Clock } from "lucide-react"
 import { SignedOutFavouriteButton } from "@/components/signed-out-favourite-button"
+import {
+  WeeklyAvailabilityBadge,
+  getOfferWeeklyAvailability,
+} from "@/components/weekly-claim/weekly-availability-badge"
 
 interface Offer {
   title?: string
@@ -40,16 +44,19 @@ export function UnsubscribedAllRestaurantsCard({
       const discount = offer.discount ?? offer.title
       if (!discount) return null
       const unlimited = typeof offer.unlimited === "boolean" ? offer.unlimited : !offer.totalCodes
+      const weeklyAvailability = getOfferWeeklyAvailability(offer)
       let remainingCount: number | undefined
-      if (typeof offer.remainingCount === "number") {
+      if (weeklyAvailability) {
+        remainingCount = undefined
+      } else if (typeof offer.remainingCount === "number") {
         remainingCount = offer.remainingCount
       } else if (offer.totalCodes) {
         const remaining = offer.totalCodes - (offer.codesRedeemed || 0)
         remainingCount = remaining > 0 ? remaining : undefined
       }
-      return { discount, unlimited, remainingCount }
+      return { discount, unlimited, remainingCount, weeklyAvailability }
     })
-    .filter((offer): offer is { discount: string; unlimited: boolean; remainingCount?: number } => Boolean(offer))
+    .filter((offer): offer is NonNullable<typeof offer> => Boolean(offer))
 
   const heroOffer = displayOffers[0]
   const discount = heroOffer?.discount
@@ -70,7 +77,11 @@ export function UnsubscribedAllRestaurantsCard({
                 {remaining} left!
               </div>
             )} */}
-            {!heroOffer?.unlimited && (
+            {heroOffer?.weeklyAvailability ? (
+              <div className="bg-white px-2 py-1 flex items-center">
+                <WeeklyAvailabilityBadge availability={heroOffer.weeklyAvailability} variant="text" />
+              </div>
+            ) : !heroOffer?.unlimited && (
               remaining && remaining > 0 ? (
                 <div className="bg-white text-[#eb221c] font-medium text-xs px-2 py-1">
                   {remaining} left!
@@ -119,7 +130,13 @@ export function UnsubscribedAllRestaurantsCard({
                       {offer.remainingCount} left
                     </span>
                   )} */}
-                  {!offer?.unlimited && (
+                  {offer?.weeklyAvailability ? (
+                    <WeeklyAvailabilityBadge
+                      availability={offer.weeklyAvailability}
+                      variant="text"
+                      className="text-[10px]"
+                    />
+                  ) : !offer?.unlimited && (
                       offer?.remainingCount && offer.remainingCount > 0 ? (
                         <span className="text-[10px] text-gray-400 whitespace-nowrap">
                           {offer.remainingCount} left
