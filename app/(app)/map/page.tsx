@@ -1920,6 +1920,7 @@ import { RestaurantCardSkeleton } from "@/components/restaurant-card-skeleton";
 import Image from "next/image";
 import { toast } from "react-toastify";
 import { useAuth } from "@/context/auth-context";
+import { redirectSignedOutToJoin } from "@/lib/join-href";
 import {
   DEFAULT_MAP_CENTER_LAT_LNG,
   DEFAULT_MAP_LOCATION_LABEL,
@@ -2281,7 +2282,10 @@ export default function MapPage() {
       e.preventDefault();
       e.stopPropagation();
 
-      if (!user) return;
+      if (!user) {
+        if (!authLoading) redirectSignedOutToJoin("premium");
+        return;
+      }
 
       setFavorites((prev) => {
         const isLiked = prev.has(restaurantId);
@@ -2310,7 +2314,7 @@ export default function MapPage() {
         console.error("Favorite toggle error:", err);
       }
     },
-    [user],
+    [user, authLoading],
   );
 
   const [filterState, setFilterState] = useState<FilterState>({

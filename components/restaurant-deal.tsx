@@ -4,6 +4,9 @@ import { Button } from "@/components/ui/button"
 import { MapPin, Phone, Clock, CalendarDays, ChevronRight, ChevronDown, Lock, Sparkles, Loader2, RefreshCw, Ticket } from "lucide-react"
 import { useState, useEffect } from "react"
 import { useAuth } from "@/context/auth-context"
+import Link from "next/link"
+import { usePathname } from "next/navigation"
+import { buildJoinHref, buildSignInHref, offerReturnUrl } from "@/lib/join-href"
 
 interface Deal {
   id: string
@@ -55,6 +58,35 @@ interface OfferActionProps {
   loggedOutLabel?: string
 }
 
+export const PREMIUM_TRIAL_LINE = "30 days free, then £4.99/month. Cancel anytime."
+
+/** Signed-out membership prompt: one primary action into `/join` with Premium selected, plus a sign-in link. */
+export function SignedOutOfferPrompt({ returnUrl, ctaLabel = "Unlock this offer" }: { returnUrl: string; ctaLabel?: string }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <Button
+        asChild
+        className="w-full bg-primary hover:bg-primary/90 text-white font-bold py-3 text-base rounded-lg shadow-[0_4px_14px_rgba(227,30,36,0.25)] focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+      >
+        <Link href={buildJoinHref("premium", returnUrl)}>
+          <Lock className="h-4 w-4 mr-2" aria-hidden="true" />
+          {ctaLabel}
+        </Link>
+      </Button>
+      <p className="text-center text-sm text-dark-ink/70">{PREMIUM_TRIAL_LINE}</p>
+      <p className="text-center text-sm text-dark-ink/70">
+        Already a member?{" "}
+        <Link
+          href={buildSignInHref(returnUrl)}
+          className="font-semibold text-primary underline-offset-4 hover:underline focus-visible:underline"
+        >
+          Sign in
+        </Link>
+      </p>
+    </div>
+  )
+}
+
 /** The single membership-dependent action for an offer. Shared by every offer surface. */
 export function OfferAction({
   deal,
@@ -66,6 +98,13 @@ export function OfferAction({
   isLoading,
   loggedOutLabel = "Unlock this offer",
 }: OfferActionProps) {
+  const { isAuthenticated, authLoading } = useAuth()
+  const pathname = usePathname()
+
+  if (!authLoading && !isAuthenticated) {
+    return <SignedOutOfferPrompt returnUrl={offerReturnUrl(pathname, deal.id)} />
+  }
+
   if (canViewFullTerms && premiumAccess === "checking") {
     return (
       <Button

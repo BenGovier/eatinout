@@ -39,6 +39,7 @@ import Link from "next/link"
 import Image from "next/image"
 import { toast } from "react-toastify"
 import { useAuth } from "@/context/auth-context"
+import { redirectSignedOutToJoin } from "@/lib/join-href"
 import { WelcomeLocationModal } from "@/components/welcome-location-modal"
 
 type Category = {
@@ -224,7 +225,10 @@ export default function RestaurantsPage() {
       e.preventDefault();
       e.stopPropagation();
 
-      if (!user) return;
+      if (!user) {
+        redirectSignedOutToJoin("premium");
+        return;
+      }
 
       setFavorites((prev) => {
         const isLiked = prev.has(restaurantId);

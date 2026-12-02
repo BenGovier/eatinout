@@ -1,7 +1,8 @@
 "use client"
 
 import Image from "next/image"
-import { Heart, Tag,Clock } from "lucide-react"
+import { Tag,Clock } from "lucide-react"
+import { SignedOutFavouriteButton } from "@/components/signed-out-favourite-button"
 
 interface Offer {
   title?: string
@@ -88,12 +89,7 @@ export function UnsubscribedAllRestaurantsCard({
       <div className="p-3 space-y-1.5 relative">
         <div className="flex items-start justify-between">
           <h3 className="font-semibold text-gray-900 text-sm line-clamp-1 flex-1 pr-2">{name}</h3>
-          <button
-            className="text-gray-300 hover:text-[#eb221c] transition-colors flex-shrink-0"
-            aria-label="Add to favourites"
-          >
-            <Heart className="h-4 w-4" />
-          </button>
+          <SignedOutFavouriteButton plan="premium" />
         </div>
 
         <p className="text-gray-500 text-xs flex items-center gap-1">

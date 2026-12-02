@@ -2,15 +2,14 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import Image from "next/image"
-import { useRouter, useSearchParams } from "next/navigation"
+import Link from "next/link"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import { buildJoinHref, buildSignInHref, offerReturnUrl } from "@/lib/join-href"
 import { toast } from "react-toastify"
 import { signOut } from "next-auth/react"
 import {
   Phone,
   MapPin,
-  Users,
-  Gift,
-  Smartphone,
   Maximize,
   FileText,
   Globe,
@@ -23,7 +22,7 @@ import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { RedeemAnimation } from "@/components/redeem-animation"
 import { useAuth } from "@/context/auth-context"
-import { RestaurantOfferCard, type PremiumAccessState } from "@/components/restaurant-deal"
+import { PREMIUM_TRIAL_LINE, RestaurantOfferCard, type PremiumAccessState } from "@/components/restaurant-deal"
 import { RestaurantOfferDetailSheet } from "@/components/restaurant-offer-detail-sheet"
 import { PremiumUnlockSheet } from "@/components/premium-unlock-sheet"
 import { useWeeklyClaim } from "@/components/weekly-claim/use-weekly-claim"
@@ -76,6 +75,7 @@ export function RestaurantPageClient({
   onClose,
 }: RestaurantPageClientProps) {
   const searchParams = useSearchParams()
+  const pathname = usePathname()
   const offerId = searchParams?.get("offerId") ?? null
   const offerSlug = searchParams?.get("offer") ?? null
   const router = useRouter()
@@ -330,9 +330,7 @@ export function RestaurantPageClient({
 
   const handleRedeem = useCallback((offerId: string, offerRestaurantId: string) => {
     if (!isAuthenticated) {
-      // Redirect new visitors to sign-up with current URL as redirect parameter
-      const currentUrl = window.location.pathname + window.location.search;
-      router.push(`/sign-up?redirect=${encodeURIComponent(currentUrl)}`);
+      router.push(buildJoinHref("premium", offerReturnUrl(window.location.pathname, offerId)));
       return;
     }
     requestClaim(offerId, offerRestaurantId, {
@@ -641,58 +639,20 @@ export function RestaurantPageClient({
 
               {/* Compact unlock explainer, placed below the full list so every offer stays scannable */}
               {!canViewFullDetails && (
-                <Card
-                  className="mt-2 rounded-2xl shadow-md border-lines p-5 bg-gradient-to-br from-white to-soft-bg animate-in fade-in duration-700"
-                  style={{ animationDelay: "150ms" }}
-                >
-                  <h3
-                    className="text-base font-bold text-dark-ink mb-4 text-center"
-                    style={{ fontFamily: "var(--font-heading)" }}
-                  >
-                    Unlock your discount in 3 easy steps
-                  </h3>
-                  <div className="grid grid-cols-3 gap-3">
-                    <div className="text-center">
-                      <div className="w-10 h-10 rounded-full bg-[#FFF1F2] border-2 border-primary/20 flex items-center justify-center mx-auto mb-2">
-                        <Smartphone className="h-5 w-5 text-primary" aria-hidden="true" />
-                      </div>
-                      <p className="text-xs font-semibold text-dark-ink">1. Pick an offer</p>
-                    </div>
-                    <div className="text-center">
-                      <div className="w-10 h-10 rounded-full bg-[#FFF1F2] border-2 border-primary/20 flex items-center justify-center mx-auto mb-2">
-                        <Users className="h-5 w-5 text-primary" aria-hidden="true" />
-                      </div>
-                      <p className="text-xs font-semibold text-dark-ink">2. Start 30 days free</p>
-                    </div>
-                    <div className="text-center">
-                      <div className="w-10 h-10 rounded-full bg-[#FFF1F2] border-2 border-primary/20 flex items-center justify-center mx-auto mb-2">
-                        <Gift className="h-5 w-5 text-primary" aria-hidden="true" />
-                      </div>
-                      <p className="text-xs font-semibold text-dark-ink">3. Show your voucher when you visit</p>
-                    </div>
-                  </div>
-                  <div className="mt-5 flex flex-col sm:flex-row gap-3 justify-center">
-                    <Button
-                      onClick={() => {
-                        const currentUrl = window.location.pathname + window.location.search;
-                        router.push(`/sign-up?redirect=${encodeURIComponent(currentUrl)}`);
-                      }}
-                      className="bg-primary hover:bg-primary/90 text-white font-semibold"
+                <div className="mt-2 rounded-2xl border border-lines bg-soft-bg/60 px-4 py-3 text-center">
+                  <p className="text-sm text-dark-ink/80">
+                    Tap an offer to unlock it with Premium. {PREMIUM_TRIAL_LINE}
+                  </p>
+                  <p className="mt-1 text-sm text-dark-ink/70">
+                    Already a member?{" "}
+                    <Link
+                      href={buildSignInHref(offerReturnUrl(pathname))}
+                      className="font-semibold text-primary underline-offset-4 hover:underline focus-visible:underline"
                     >
-                      Start 30 days free
-                    </Button>
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        const currentUrl = window.location.pathname + window.location.search;
-                        router.push(`/sign-in?redirect=${encodeURIComponent(currentUrl)}`);
-                      }}
-                      className="border-primary text-primary hover:bg-primary/5 font-semibold"
-                    >
-                      Log in
-                    </Button>
-                  </div>
-                </Card>
+                      Sign in
+                    </Link>
+                  </p>
+                </div>
               )}
             </>
           )}
@@ -844,17 +804,14 @@ export function RestaurantPageClient({
         <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-lines bg-white/95 backdrop-blur-sm px-4 py-3 shadow-[0_-4px_16px_rgba(15,23,42,0.08)]">
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-sm font-bold text-dark-ink leading-tight">Unlock this offer</p>
-              <p className="text-xs text-dark-ink/60 truncate">Start 30 days free</p>
+              <p className="text-sm font-bold text-dark-ink leading-tight">Unlock these offers</p>
+              <p className="text-xs text-dark-ink/60">30 days free, then £4.99/month</p>
             </div>
             <Button
-              onClick={() => {
-                const currentUrl = window.location.pathname + window.location.search;
-                router.push(`/sign-up?redirect=${encodeURIComponent(currentUrl)}`);
-              }}
+              asChild
               className="flex-shrink-0 bg-primary hover:bg-primary/90 text-white font-bold px-5 rounded-lg shadow-[0_4px_14px_rgba(227,30,36,0.25)]"
             >
-              Start free
+              <Link href={buildJoinHref("premium", offerReturnUrl(pathname))}>Start free</Link>
             </Button>
           </div>
         </div>

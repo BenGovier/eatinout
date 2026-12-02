@@ -11,7 +11,6 @@ import {
   Users,
   Shield,
   Gift,
-  Smartphone,
   Store,
   PiggyBank,
   Maximize,
@@ -25,6 +24,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { RedeemAnimation } from "@/components/redeem-animation"
 import { useAuth } from "@/context/auth-context"
 import { RestaurantDeal } from "@/components/restaurant-deal"
+import { buildJoinHref, offerReturnUrl } from "@/lib/join-href"
 import { useWeeklyClaim } from "@/components/weekly-claim/use-weekly-claim"
 
 const testimonialPool = [
@@ -119,8 +119,7 @@ export default function RestaurantPage() {
 
   const handleRedeem = (offerId: string, offerRestaurantId: string) => {
     if (!isAuthenticated) {
-      // Redirect to sign-in page for restaurants
-      window.location.href = `/sign-in?fromRestaurants=true&restaurantId=${id}`;
+      window.location.href = buildJoinHref("premium", offerReturnUrl(window.location.pathname, offerId));
       return;
     }
     requestClaim(offerId, offerRestaurantId, {
@@ -420,42 +419,6 @@ export default function RestaurantPage() {
           ))}
           {!isAuthenticated && (
             <>
-              <Card
-                className="rounded-2xl shadow-md border-lines p-6 bg-gradient-to-br from-white to-soft-bg animate-in fade-in duration-700"
-                style={{ animationDelay: "300ms" }}
-              >
-                <h3
-                  className="text-xl font-bold text-dark-ink mb-2 text-center"
-                  style={{ fontFamily: "var(--font-heading)" }}
-                >
-                  Unlock your discount in 3 easy steps
-                </h3>
-                <p className="text-sm text-muted-foreground text-center mb-6">It's quick, simple, and free to try</p>
-                <div className="grid grid-cols-3 gap-6">
-                  <div className="text-center">
-                    <div className="w-14 h-14 rounded-full bg-[#FFF1F2] border-2 border-primary/20 flex items-center justify-center mx-auto mb-3 transition-transform hover:scale-110">
-                      <Smartphone className="h-7 w-7 text-primary" aria-hidden="true" />
-                    </div>
-                    <p className="text-xs font-semibold text-dark-ink mb-1">1. Tap Get Offer Code</p>
-                    <p className="text-xs text-muted-foreground">Click the button above</p>
-                  </div>
-                  <div className="text-center">
-                    <div className="w-14 h-14 rounded-full bg-[#FFF1F2] border-2 border-primary/20 flex items-center justify-center mx-auto mb-3 transition-transform hover:scale-110">
-                      <Users className="h-7 w-7 text-primary" aria-hidden="true" />
-                    </div>
-                    <p className="text-xs font-semibold text-dark-ink mb-1">2. Sign up</p>
-                    <p className="text-xs text-muted-foreground">Free trial included</p>
-                  </div>
-                  <div className="text-center">
-                    <div className="w-14 h-14 rounded-full bg-[#FFF1F2] border-2 border-primary/20 flex items-center justify-center mx-auto mb-3 transition-transform hover:scale-110">
-                      <Gift className="h-7 w-7 text-primary" aria-hidden="true" />
-                    </div>
-                    <p className="text-xs font-semibold text-dark-ink mb-1">3. Show code</p>
-                    <p className="text-xs text-muted-foreground">At the venue</p>
-                  </div>
-                </div>
-              </Card>
-
               <Card
                 className="rounded-2xl shadow-md border-lines p-6 bg-[#F8FAFC] animate-in fade-in duration-700"
                 style={{ animationDelay: "400ms" }}
