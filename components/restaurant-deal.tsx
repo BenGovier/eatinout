@@ -7,6 +7,7 @@ import { useAuth } from "@/context/auth-context"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { buildJoinHref, buildSignInHref, offerReturnUrl } from "@/lib/join-href"
+import { WeeklyAvailability, useWeeklyAvailability } from "@/components/weekly-claim/weekly-availability"
 
 interface Deal {
   id: string
@@ -24,6 +25,7 @@ interface Deal {
   validHours?: string
   bookingRequirement: string
   associatedId: string
+  isWeeklyLimited?: boolean
 }
 
 interface RestaurantDealProps {
@@ -100,8 +102,13 @@ export function OfferAction({
 }: OfferActionProps) {
   const { isAuthenticated, authLoading } = useAuth()
   const pathname = usePathname()
+  const isSignedOut = !authLoading && !isAuthenticated
+  const { view: availability, retry: retryAvailability } = useWeeklyAvailability(
+    deal.id,
+    !isSignedOut && showsWeeklyAvailability(deal, canViewFullTerms, premiumAccess)
+  )
 
-  if (!authLoading && !isAuthenticated) {
+  if (isSignedOut) {
     return <SignedOutOfferPrompt returnUrl={offerReturnUrl(pathname, deal.id)} />
   }
 
@@ -137,28 +144,66 @@ export function OfferAction({
     )
   }
 
+  const availabilityLine =
+    availability.kind === "hidden" ? null : (
+      <WeeklyAvailability view={availability} onRetry={retryAvailability} />
+    )
+
   if (canViewFullTerms && premiumAccess === "denied") {
     return (
-      <Button
-        type="button"
-        onClick={() => onUnlock?.(deal.id)}
-        className="w-full bg-primary hover:bg-primary/90 text-white font-bold py-3 text-base rounded-lg shadow-[0_4px_14px_rgba(227,30,36,0.25)] focus:ring-2 focus:ring-primary focus:ring-offset-2"
-      >
-        <Lock className="h-4 w-4 mr-2" aria-hidden="true" />
-        Unlock this offer
-      </Button>
+      <div className="flex flex-col gap-3">
+        {availabilityLine}
+        <Button
+          type="button"
+          onClick={() => onUnlock?.(deal.id)}
+          className="w-full bg-primary hover:bg-primary/90 text-white font-bold py-3 text-base rounded-lg shadow-[0_4px_14px_rgba(227,30,36,0.25)] focus:ring-2 focus:ring-primary focus:ring-offset-2"
+        >
+          <Lock className="h-4 w-4 mr-2" aria-hidden="true" />
+          Unlock this offer
+        </Button>
+      </div>
+    )
+  }
+
+  // Nothing can be claimed: say why instead of offering a button that will fail.
+  if (availability.kind === "sold_out" || availability.kind === "paused") {
+    return (
+      <div className="rounded-xl border border-lines bg-soft-bg/60 px-4 py-3 text-center">{availabilityLine}</div>
+    )
+  }
+
+  if (availability.kind === "already_claimed") {
+    return (
+      <div className="flex flex-col gap-3">
+        {availabilityLine}
+        <Button
+          asChild
+          variant="outline"
+          className="w-full rounded-lg border-primary/30 py-3 text-base font-semibold text-primary hover:bg-primary/5 hover:text-primary"
+        >
+          <a href="/wallet">Go to wallet</a>
+        </Button>
+      </div>
     )
   }
 
   return (
-    <Button
-      onClick={() => onRedeem(deal.id, deal.restaurantId || "")}
-      className="w-full bg-primary hover:bg-primary/90 text-white font-bold py-3 text-base rounded-lg shadow-[0_4px_14px_rgba(227,30,36,0.25)] focus:ring-2 focus:ring-primary focus:ring-offset-2"
-      disabled={isLoading === deal.id}
-    >
-      {isLoading === deal.id ? "Adding..." : !canViewFullTerms ? loggedOutLabel : "Add to wallet"}
-    </Button>
+    <div className="flex flex-col gap-3">
+      {availabilityLine}
+      <Button
+        onClick={() => onRedeem(deal.id, deal.restaurantId || "")}
+        className="w-full bg-primary hover:bg-primary/90 text-white font-bold py-3 text-base rounded-lg shadow-[0_4px_14px_rgba(227,30,36,0.25)] focus:ring-2 focus:ring-primary focus:ring-offset-2"
+        disabled={isLoading === deal.id}
+      >
+        {isLoading === deal.id ? "Adding..." : !canViewFullTerms ? loggedOutLabel : "Add to wallet"}
+      </Button>
+    </div>
   )
+}
+
+/** Availability is only ever fetched for signed-in customers whose membership check has finished. */
+function showsWeeklyAvailability(deal: Deal, canViewFullTerms: boolean, premiumAccess?: PremiumAccessState) {
+  return Boolean(deal.isWeeklyLimited) && canViewFullTerms && premiumAccess !== "checking" && premiumAccess !== "error"
 }
 
 /** Short, human summary of the configured days, e.g. "Every day" or "Mon, Tue, Wed". */
@@ -179,6 +224,11 @@ interface RestaurantOfferCardProps {
 export function RestaurantOfferCard({ deal, onView, premiumAccess, style }: RestaurantOfferCardProps) {
   const daysSummary = summariseValidDays(deal.validDays)
   const isLocked = premiumAccess === "denied"
+  const { isAuthenticated, user } = useAuth()
+  const { view: availability } = useWeeklyAvailability(
+    deal.id,
+    showsWeeklyAvailability(deal, isAuthenticated && user?.role === "user", premiumAccess)
+  )
 
   return (
     <button
@@ -237,6 +287,8 @@ export function RestaurantOfferCard({ deal, onView, premiumAccess, style }: Rest
             )}
           </span>
         )}
+
+        <WeeklyAvailability view={availability} compact className="mt-1" />
 
         <span className="mt-1 inline-flex items-center gap-0.5 text-sm font-semibold text-primary">
           View offer

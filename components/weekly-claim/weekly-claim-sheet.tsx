@@ -18,6 +18,7 @@ import {
 import { useIsMobile } from "@/components/ui/use-mobile"
 import { getUseByParts } from "@/lib/voucher-expiry-format"
 import type { ClaimPreview, ClaimPreviewStatus } from "./types"
+import { WeeklyAvailability, describeAvailability } from "./weekly-availability"
 
 export type SheetPhase = "ready" | "refreshing" | "submitting"
 
@@ -28,12 +29,17 @@ interface WeeklyClaimSheetProps {
   notice: string | null
   onConfirm: () => void
   onDismiss: () => void
+  onRetry: () => void
 }
 
 const STATUS_COPY: Record<Exclude<ClaimPreviewStatus, "available">, { title: string; body: string }> = {
   claims_closed: {
-    title: "Weekly vouchers are paused",
-    body: "Claims are temporarily unavailable. Please try again shortly.",
+    title: "More vouchers coming soon",
+    body: "Check back soon to claim this offer.",
+  },
+  availability_error: {
+    title: "Unable to check availability",
+    body: "Something went wrong on our side. Try again.",
   },
   offer_unavailable: {
     title: "Not available right now",
@@ -49,7 +55,7 @@ const STATUS_COPY: Record<Exclude<ClaimPreviewStatus, "available">, { title: str
   },
   sold_out: {
     title: "All claimed this week",
-    body: "Every voucher has gone. More are released on Monday.",
+    body: "Every voucher for this offer has been claimed this week.",
   },
 }
 
@@ -59,6 +65,7 @@ function SheetBody({
   notice,
   onConfirm,
   onDismiss,
+  onRetry,
   Title,
   Description,
 }: Omit<WeeklyClaimSheetProps, "open"> & {
@@ -73,6 +80,7 @@ function SheetBody({
   const submitting = phase === "submitting"
   const refreshing = phase === "refreshing"
   const statusCopy = available ? null : STATUS_COPY[status]
+  const availability = describeAvailability(preview)
 
   return (
     <div className="flex flex-col px-6 pb-6 pt-5 sm:px-0 sm:pb-0 sm:pt-0">
@@ -88,6 +96,9 @@ function SheetBody({
 
       {available && useBy ? (
         <>
+          {availability.kind === "available" && (
+            <WeeklyAvailability view={availability} className="mt-5" />
+          )}
           <div className="mt-6 border-t border-lines pt-5">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
               Use by
@@ -151,6 +162,32 @@ function SheetBody({
           <>
             <Button asChild className="h-12 w-full rounded-lg bg-primary text-base font-bold text-white hover:bg-primary/90">
               <Link href="/wallet">Go to wallet</Link>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={onDismiss}
+              className="h-12 w-full rounded-lg text-base font-semibold text-dark-ink"
+            >
+              Close
+            </Button>
+          </>
+        ) : status === "availability_error" ? (
+          <>
+            <Button
+              type="button"
+              onClick={onRetry}
+              disabled={refreshing}
+              className="h-12 w-full rounded-lg bg-primary text-base font-bold text-white hover:bg-primary/90"
+            >
+              {refreshing ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+                  Checking...
+                </>
+              ) : (
+                "Try again"
+              )}
             </Button>
             <Button
               type="button"

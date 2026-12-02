@@ -44,6 +44,7 @@ export type PublicRestaurantDetail = {
     terms: string;
     associatedId: string;
     bookingRequirement: string;
+    isWeeklyLimited: boolean;
   }>;
   dineIn: boolean;
   dineOut: boolean;
@@ -386,6 +387,7 @@ export async function getPublicRestaurantDetailByRouteParam(
         terms: offer.terms || "",
         associatedId: offer.associatedId || "",
         bookingRequirement: offer.bookingRequirement || "mandatory",
+        isWeeklyLimited: offer.recurringType === "weekly" && !offer.isUnlimited && Number(offer.maxRedemptionLimit) > 0,
       })),
       dineIn: restaurant.dineIn || false,
       dineOut: restaurant.dineOut || false,

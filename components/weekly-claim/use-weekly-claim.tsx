@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "react-toastify"
+import { mutate as mutateAvailability } from "swr"
+import { claimPreviewKey } from "./weekly-availability"
 import { WeeklyClaimSheet, type SheetPhase } from "./weekly-claim-sheet"
 import type { ClaimHandlers, ClaimPreview, ClaimPreviewStatus } from "./types"
 
@@ -79,7 +81,8 @@ export function useWeeklyClaim() {
     if (outcome.kind === "preview") {
       setSheet((s) => ({ ...s, preview: outcome.preview, phase: "ready", notice }))
     } else if (outcome.kind === "unavailable") {
-      setSheet((s) => ({ ...s, preview: markUnavailable(preview, "claims_closed"), phase: "ready", notice: null }))
+      // A failed check is a technical error, not a deliberate pause.
+      setSheet((s) => ({ ...s, preview: markUnavailable(preview, "availability_error"), phase: "ready", notice: null }))
     } else {
       setSheet(CLOSED)
       toast.error("This offer has changed. Please try again.")
@@ -98,7 +101,7 @@ export function useWeeklyClaim() {
           return
         }
         if (outcome.kind === "unavailable") {
-          toast.error("Weekly vouchers are temporarily unavailable. Please try again shortly.")
+          toast.error("Unable to check availability. Try again.")
           return
         }
         handlersRef.current = handlers
@@ -117,6 +120,10 @@ export function useWeeklyClaim() {
     },
     []
   )
+
+  const retry = useCallback(() => {
+    refreshPreview(null)
+  }, [refreshPreview])
 
   const dismiss = useCallback(() => {
     if (submittingRef.current) return
@@ -174,6 +181,8 @@ export function useWeeklyClaim() {
       toast.error("Couldn't claim this voucher. Please check your connection and try again.")
     } finally {
       submittingRef.current = false
+      // Any claim attempt can change what offer cards should show.
+      mutateAvailability(claimPreviewKey(offerId))
     }
 
     if (refreshNotice) await refreshPreview(refreshNotice)
@@ -210,6 +219,7 @@ export function useWeeklyClaim() {
       notice={sheet.notice}
       onConfirm={confirm}
       onDismiss={dismiss}
+      onRetry={retry}
     />
   )
 
