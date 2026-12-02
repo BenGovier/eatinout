@@ -1,7 +1,7 @@
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { MapPin, Phone, Clock, CalendarDays, ChevronRight, ChevronDown, Lock, Sparkles, Loader2, RefreshCw, Ticket } from "lucide-react"
+import { MapPin, Phone, Clock, CalendarDays, ChevronRight, ChevronDown, Lock, Sparkles, Loader2, RefreshCw, Ticket, Check } from "lucide-react"
 import { useState, useEffect } from "react"
 import { useAuth } from "@/context/auth-context"
 import Link from "next/link"
@@ -41,6 +41,8 @@ interface RestaurantDealProps {
   premiumAccess?: PremiumAccessState
   onUnlock?: (offerId: string) => void
   onRetryAccess?: () => void
+  /** True once the server has confirmed this offer was added to the wallet in this session. */
+  isAdded?: boolean
 }
 
 export type PremiumAccessState = "checking" | "granted" | "denied" | "error"
@@ -58,6 +60,7 @@ interface OfferActionProps {
   onRetryAccess?: () => void
   isLoading: string | null
   loggedOutLabel?: string
+  isAdded?: boolean
 }
 
 export const PREMIUM_TRIAL_LINE = "30 days free, then £4.99/month. Cancel anytime."
@@ -99,6 +102,7 @@ export function OfferAction({
   onRetryAccess,
   isLoading,
   loggedOutLabel = "Unlock this offer",
+  isAdded = false,
 }: OfferActionProps) {
   const { isAuthenticated, authLoading } = useAuth()
   const pathname = usePathname()
@@ -162,6 +166,21 @@ export function OfferAction({
           Unlock this offer
         </Button>
       </div>
+    )
+  }
+
+  if (canViewFullTerms && isAdded) {
+    return (
+      <Button
+        asChild
+        variant="outline"
+        className="w-full rounded-lg border-primary/30 py-3 text-base font-bold text-primary hover:bg-primary/5 hover:text-primary"
+      >
+        <Link href="/wallet" aria-label="In your wallet. View wallet">
+          <Check className="h-4 w-4 mr-2" aria-hidden="true" />
+          In your wallet
+        </Link>
+      </Button>
     )
   }
 
@@ -325,6 +344,7 @@ export function RestaurantDeal({
   premiumAccess,
   onUnlock,
   onRetryAccess,
+  isAdded,
 }: RestaurantDealProps) {
   const [showScrollArrow, setShowScrollArrow] = useState(true)
   const [expanded, setExpanded] = useState(featured || defaultExpanded)
@@ -455,6 +475,7 @@ export function RestaurantDeal({
         onRetryAccess={onRetryAccess}
         isLoading={isLoading}
         loggedOutLabel={featured ? "Start 30 days free to unlock this offer" : "Unlock this offer"}
+        isAdded={isAdded}
       />
     </div>
   )

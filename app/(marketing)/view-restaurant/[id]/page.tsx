@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { RedeemAnimation } from "@/components/redeem-animation"
+import { showAddedToWalletToast } from "@/components/wallet-added-toast"
 import { useAuth } from "@/context/auth-context"
 import { RestaurantDeal } from "@/components/restaurant-deal"
 import { buildJoinHref, offerReturnUrl } from "@/lib/join-href"
@@ -69,6 +69,8 @@ export default function RestaurantPage() {
   const [error, setError] = useState<string | null>(null)
   const [redeemLoadingId, setRedeemLoadingId] = useState<string | null>(null)
   const [redeemError, setRedeemError] = useState(false)
+  const [addedOfferIds, setAddedOfferIds] = useState<ReadonlySet<string>>(() => new Set())
+  const claimInFlightRef = useRef(false)
   const [showScrollArrow, setShowScrollArrow] = useState(true)
   const [heroBlur, setHeroBlur] = useState(0)
   const [heroOverlayOpacity, setHeroOverlayOpacity] = useState(0.6)
@@ -111,10 +113,9 @@ export default function RestaurantPage() {
   }, [])
 
 
-  const goToWalletAfterClaim = () => {
-    setTimeout(() => {
-      window.location.href = `/wallet`;
-    }, 500);
+  const markAdded = (addedId: string) => {
+    setAddedOfferIds(prev => new Set(prev).add(addedId));
+    showAddedToWalletToast();
   };
 
   const handleRedeem = (offerId: string, offerRestaurantId: string) => {
@@ -124,11 +125,13 @@ export default function RestaurantPage() {
     }
     requestClaim(offerId, offerRestaurantId, {
       onLegacyClaim: legacyClaim,
-      onClaimed: goToWalletAfterClaim,
+      onClaimed: () => markAdded(offerId),
     });
   };
 
   const legacyClaim = async (offerId: string, offerRestaurantId?: string) => {
+    if (claimInFlightRef.current) return;
+    claimInFlightRef.current = true;
     setRedeemLoadingId(offerId);
     try {
       const response = await fetch("/api/wallet", {
@@ -166,14 +169,14 @@ export default function RestaurantPage() {
         return;
       }
 
-      // Success - redirect to wallet
-      goToWalletAfterClaim();
+      markAdded(offerId);
     } catch (err: any) {
       console.error("Error redeeming offer:", err);
       toast.error("An error occurred while redeeming the offer");
       setRedeemError(true);
     } finally {
       setRedeemLoadingId(null);
+      claimInFlightRef.current = false;
     }
   };
 
@@ -310,7 +313,6 @@ export default function RestaurantPage() {
 
   return (
     <div className="min-h-screen bg-soft-bg bg-gray-50">
-      <RedeemAnimation isVisible={redeemError} onComplete={() => setRedeemError(false)} />
       {confirmation}
 
       <div className="relative h-56 animate-in fade-in duration-500 overflow-hidden">
@@ -413,6 +415,7 @@ export default function RestaurantPage() {
                 membersUsed={membersUsed}
                 onRedeem={handleRedeem}
                 isLoading={pendingOfferId ?? redeemLoadingId}
+                isAdded={addedOfferIds.has(offer.id)}
                 style={{ animationDelay: `${index * 100}ms` }}
               />
             </div>

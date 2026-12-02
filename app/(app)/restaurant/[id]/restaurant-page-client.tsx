@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { RedeemAnimation } from "@/components/redeem-animation"
+import { showAddedToWalletToast } from "@/components/wallet-added-toast"
 import { useAuth } from "@/context/auth-context"
 import { PREMIUM_TRIAL_LINE, RestaurantOfferCard, type PremiumAccessState } from "@/components/restaurant-deal"
 import { RestaurantOfferDetailSheet } from "@/components/restaurant-offer-detail-sheet"
@@ -269,7 +269,15 @@ export function RestaurantPageClient({
 
   const { requestClaim, pendingOfferId, confirmation } = useWeeklyClaim();
 
-  const legacyClaim = useCallback(async (offerId: string, offerRestaurantId?: string) => {
+  const [addedOfferIds, setAddedOfferIds] = useState<ReadonlySet<string>>(() => new Set());
+  const claimInFlightRef = useRef(false);
+
+  const markAdded = useCallback((id: string) => {
+    setAddedOfferIds(prev => new Set(prev).add(id));
+    showAddedToWalletToast();
+  }, []);
+
+  const submitLegacyClaim = useCallback(async (offerId: string, offerRestaurantId?: string) => {
     setRedeemState(prev => ({ ...prev, loadingId: offerId }));
     
     try {
@@ -318,15 +326,24 @@ export function RestaurantPageClient({
         return;
       }
 
-      // Success - show animation then redirect to wallet
-      setRedeemState(prev => ({ ...prev, showAnimation: true }));
-      // Animation will handle the redirect after completion
+      setRedeemState(prev => ({ ...prev, loadingId: null }));
+      markAdded(offerId);
     } catch (err: any) {
       console.error("Error redeeming offer:", err);
       toast.error("An error occurred while redeeming the offer");
       setRedeemState(prev => ({ ...prev, error: true, loadingId: null }));
     }
-  }, [mutateAccess]);
+  }, [mutateAccess, markAdded]);
+
+  const legacyClaim = useCallback(async (offerId: string, offerRestaurantId?: string) => {
+    if (claimInFlightRef.current) return;
+    claimInFlightRef.current = true;
+    try {
+      await submitLegacyClaim(offerId, offerRestaurantId);
+    } finally {
+      claimInFlightRef.current = false;
+    }
+  }, [submitLegacyClaim]);
 
   const handleRedeem = useCallback((offerId: string, offerRestaurantId: string) => {
     if (!isAuthenticated) {
@@ -335,17 +352,9 @@ export function RestaurantPageClient({
     }
     requestClaim(offerId, offerRestaurantId, {
       onLegacyClaim: legacyClaim,
-      onClaimed: () => setRedeemState(prev => ({ ...prev, showAnimation: true })),
+      onClaimed: () => markAdded(offerId),
     });
-  }, [isAuthenticated, router, requestClaim, legacyClaim]);
-
-  const handleAnimationComplete = useCallback(() => {
-    setRedeemState(prev => ({ ...prev, showAnimation: false, loadingId: null }));
-    // Redirect to wallet after animation completes using Next.js router
-    setTimeout(() => {
-      router.push(`/wallet`);
-    }, 300);
-  }, [router]);
+  }, [isAuthenticated, router, requestClaim, legacyClaim, markAdded]);
 
   const detailSheet = (
     <RestaurantOfferDetailSheet
@@ -359,6 +368,7 @@ export function RestaurantPageClient({
       onUnlock={setUnlockOfferId}
       onRetryAccess={retryAccess}
       isLoading={pendingOfferId ?? redeemState.loadingId}
+      isAdded={!!detailOffer && addedOfferIds.has(detailOffer.id)}
     />
   )
 
@@ -492,7 +502,6 @@ export function RestaurantPageClient({
             <X className="h-4 w-4 text-gray-500" />
           </button>
         )}
-      <RedeemAnimation isVisible={redeemState.showAnimation} onComplete={handleAnimationComplete} />
       {confirmation}
       {unlockSheet}
         <div className="px-1 py-4 space-y-4 flex-1 overflow-y-auto">
@@ -518,7 +527,6 @@ export function RestaurantPageClient({
 
   return (
     <div className="min-h-screen bg-[#FFFBF7] pb-24 lg:pb-0">
-      <RedeemAnimation isVisible={redeemState.showAnimation} onComplete={handleAnimationComplete} />
       {confirmation}
       {unlockSheet}
       {detailSheet}

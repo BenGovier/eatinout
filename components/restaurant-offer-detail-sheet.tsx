@@ -19,6 +19,7 @@ interface RestaurantOfferDetailSheetProps {
   onUnlock?: (offerId: string) => void
   onRetryAccess?: () => void
   isLoading: string | null
+  isAdded?: boolean
 }
 
 function DetailRow({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
@@ -58,6 +59,7 @@ export function RestaurantOfferDetailSheet({
   onUnlock,
   onRetryAccess,
   isLoading,
+  isAdded,
 }: RestaurantOfferDetailSheetProps) {
   const isMobile = useIsMobile()
   const { isAuthenticated, user } = useAuth()
@@ -153,6 +155,7 @@ export function RestaurantOfferDetailSheet({
           onUnlock={onUnlock}
           onRetryAccess={onRetryAccess}
           isLoading={isLoading}
+          isAdded={isAdded}
         />
       </div>
     </>
