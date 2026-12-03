@@ -242,7 +242,7 @@ export async function POST(req: any) {
         normalizedEmail,
         `Eatinout - We've received your registration for ${data.restaurantName}`,
         emailHtml,
-        { saveToSentItems: true }
+        { saveToSentItems: true, idempotencyKey: `restaurant-registration/${restaurantId}` }
       );
     } catch (error: any) {
       console.error("Error sending registration email:", error);

@@ -455,7 +455,7 @@ export async function DELETE(req: Request) {
             user.email,
             "Your Eatinout free trial has been cancelled",
             emailHtml,
-            { saveToSentItems: true }
+            { saveToSentItems: true, idempotencyKey: `trial-cancelled/${subscription.id}` }
           );
         } catch (emailError) {
           console.error(

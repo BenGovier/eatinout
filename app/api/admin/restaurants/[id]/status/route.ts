@@ -180,7 +180,7 @@ export async function PUT(
               user.email,
               "Your Restaurant Has Been Approved!",
               emailHtml,
-              { saveToSentItems: true }
+              { saveToSentItems: true, idempotencyKey: `restaurant-approved/${restaurant._id}` }
             );
 
             console.log(`Approval email sent to ${user.email}`);

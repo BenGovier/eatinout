@@ -261,7 +261,10 @@ export async function activateSubscription(subscriptionId: string, expectedCusto
           selectedPlan: { name: selectedPlan.name, price: selectedPlan.price, period: selectedPlan.period },
         })
       );
-      await sendEmail(user.email, "Welcome to Eatinout - Your 30 days free Trial Starts Now!", html, { saveToSentItems: true });
+      await sendEmail(user.email, "Welcome to Eatinout - Your 30 days free Trial Starts Now!", html, {
+        saveToSentItems: true,
+        idempotencyKey: `welcome/${subscription.id}`,
+      });
       console.log("Welcome email sent successfully to:", user.email);
       return true;
     } catch (e) {
@@ -284,7 +287,10 @@ export async function activateSubscription(subscriptionId: string, expectedCusto
           startDate: new Date().toISOString(),
         })
       );
-      await sendEmail(user.email, "Your Subscription is Confirmed!", html, { saveToSentItems: true });
+      await sendEmail(user.email, "Your Subscription is Confirmed!", html, {
+        saveToSentItems: true,
+        idempotencyKey: `subscription-confirmed/${subscription.id}`,
+      });
       console.log("Subscription confirmation email sent successfully to:", user.email);
       return true;
     } catch (e) {

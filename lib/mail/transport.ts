@@ -67,6 +67,16 @@ export function describeMailError(error: unknown) {
     return { name: error.name, stage, status, code, aadsts, requestId }
   }
 
+  if (error.name === "ResendMailError") {
+    const { stage, status, code, attempts } = error as Error & {
+      stage?: string
+      status?: number
+      code?: string
+      attempts?: number
+    }
+    return { name: error.name, stage, status, code, attempts }
+  }
+
   const { code, responseCode } = error as Error & { code?: string; responseCode?: number }
   return { name: error.name, code, responseCode }
 }
