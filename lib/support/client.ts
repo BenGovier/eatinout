@@ -1,3 +1,7 @@
+import type { SenderVerification } from "@/lib/support/verification"
+
+export type { SenderVerification }
+
 export type ConversationStatus = "open" | "pending" | "resolved"
 
 export interface ConversationSummary {
@@ -33,6 +37,9 @@ export interface SupportMessage {
   deliveryStatus: string
   deliveryErrorCode: string | null
   senderVerified: boolean
+  verification: SenderVerification
+  /** Stored without its subject or body; it can be fetched again from Resend. */
+  contentMissing: boolean
   authentication: { spf: string | null; dkim: string | null; dmarc: string | null }
   isAutoReply: boolean
   sentBy: { id: string; name: string } | null

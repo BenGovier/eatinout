@@ -1,36 +1,37 @@
-import type { Resend } from "resend"
 import type { SupportConfig } from "@/lib/support/config"
 import {
   addressList,
   extractReferenceCode,
   generateReferenceCode,
-  htmlToPlainText,
   isAutomatedMessage,
-  isRiskyAttachment,
-  lowercaseHeaders,
-  normalizeMessageId,
-  parseAddress,
-  parseMessageIds,
   previewText,
 } from "@/lib/support/email"
 import { SupportError, SupportNotReadyError } from "@/lib/support/errors"
+import {
+  fetchReceivedEmail,
+  isContentEmpty,
+  NO_SUBJECT,
+  resolveReceivedContent,
+  type RawEmailFetcher,
+  type ResendClient,
+} from "@/lib/support/received-content"
+import { applyRecoveredContent, attachmentRows, messageNeedsRecovery } from "@/lib/support/recovery"
 import { applyDeliveryEvent, DELIVERY_EVENT_TYPES } from "@/lib/support/replies"
 import type { SupportStore } from "@/lib/support/store"
 import type { ConversationRow } from "@/lib/support/types"
 
-export const MAX_WEBHOOK_BODY_BYTES = 1_000_000
-const MAX_TEXT_CHARS = 100_000
-const MAX_HTML_CHARS = 500_000
-const MAX_ATTACHMENTS = 50
-const RESEND_FETCH_TIMEOUT_MS = 10_000
-const SVIX_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/
+export type { ResendClient } from "@/lib/support/received-content"
 
-export type ResendClient = Pick<Resend, "webhooks" | "emails">
+export const MAX_WEBHOOK_BODY_BYTES = 1_000_000
+/** Resend retries a failed webhook after 5s, 5m, 30m and 2h, so this covers several attempts. */
+export const CONTENT_PENDING_RETRY_WINDOW_MS = 3 * 60 * 60 * 1000
+const SVIX_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/
 
 export interface WebhookDeps {
   store: SupportStore
   config: SupportConfig
   resend: ResendClient
+  fetchRaw?: RawEmailFetcher
   now?: () => Date
 }
 
@@ -48,12 +49,6 @@ interface ReceivedEventData {
   cc?: string[]
   bcc?: string[]
   received_for?: string[]
-}
-
-interface ReceivedAuthentication {
-  spf?: string
-  dkim?: string
-  dmarc?: string
 }
 
 /**
@@ -130,18 +125,20 @@ async function ingestReceivedEmail(data: ReceivedEventData, deps: WebhookDeps): 
     return { status: "ignored", note: "recipient_not_accepted" }
   }
 
-  if (await store.findMessageByResendEmailId(data.email_id)) return { status: "processed", note: "duplicate_email" }
+  const existing = await store.findMessageByResendEmailId(data.email_id)
+  if (existing && !messageNeedsRecovery(existing)) return { status: "processed", note: "duplicate_email" }
 
-  // The webhook carries metadata only; the body is fetched over the authenticated API.
-  const { data: email, error } = await deps.resend.emails.receiving.get(
-    data.email_id,
-    { html_format: "cid" },
-    { signal: AbortSignal.timeout(RESEND_FETCH_TIMEOUT_MS) },
-  )
-  if (error || !email) throw new SupportError(502, "resend_fetch_failed")
+  // The webhook carries metadata only; the content is fetched over the authenticated Receiving API.
+  const email = await fetchReceivedEmail(deps.resend, data.email_id)
+  const content = await resolveReceivedContent(email, { fetchRaw: deps.fetchRaw })
 
-  const headers = lowercaseHeaders(email.headers)
-  const sender = parseAddress(email.from) ?? parseAddress(headers["from"])
+  // A repeat delivery of an email that was stored incompletely fills in the gaps instead of skipping it.
+  if (existing) {
+    const updated = await applyRecoveredContent(existing, email, content, store)
+    return { status: "processed", note: updated.length > 0 ? "repaired_email" : "duplicate_email" }
+  }
+
+  const { sender, subject, text, html, headers, authentication, messageId, inReplyTo, references } = content
   if (!sender) return { status: "ignored", note: "invalid_sender" }
 
   // Mail from our own addresses is either a forwarding loop or a "Forward" rule that rewrote the
@@ -149,24 +146,20 @@ async function ingestReceivedEmail(data: ReceivedEventData, deps: WebhookDeps): 
   if (config.ownAddresses.includes(sender.address)) return { status: "ignored", note: "own_address" }
   if (headers["x-eatinout-support"]) return { status: "ignored", note: "own_reply_loop" }
 
-  const subject = (email.subject ?? "").slice(0, 500)
-  const authentication = ((email as { authentication?: ReceivedAuthentication | null }).authentication ?? null) as
-    | ReceivedAuthentication
-    | null
-  // Computed by Resend's receiving server, so the sender cannot forge it. A DKIM pass is aligned with
-  // the From domain; DMARC pass covers aligned SPF too.
-  const senderVerified = authentication?.dkim === "pass" || authentication?.dmarc === "pass"
+  const now = deps.now?.() ?? new Date()
+  const receivedAt = validIso(email.created_at) ?? validIso(data.created_at) ?? now.toISOString()
+
+  // Nothing readable at all means Resend has not finished parsing the message. Failing the webhook
+  // makes Resend retry it later; after the retry window the email is stored and can be recovered.
+  const attachmentCount = email.attachments?.length ?? 0
+  if (isContentEmpty(content, attachmentCount) && now.getTime() - Date.parse(receivedAt) < CONTENT_PENDING_RETRY_WINDOW_MS) {
+    throw new SupportError(503, "resend_content_pending")
+  }
+
+  // Only a DKIM or DMARC pass proves the sender. "gray" or missing results are not proof of spoofing,
+  // but they are not proof of identity either, so such mail is never linked to a customer account.
+  const senderVerified = content.verification === "verified"
   const automated = isAutomatedMessage(headers, sender.address, subject)
-
-  const messageId = normalizeMessageId(email.message_id || headers["message-id"])
-  const inReplyTo = parseMessageIds(headers["in-reply-to"])[0] ?? null
-  const references = parseMessageIds(headers["references"])
-
-  const html = email.html ? email.html.slice(0, MAX_HTML_CHARS) : null
-  let text = (email.text ?? "").slice(0, MAX_TEXT_CHARS)
-  if (!text.trim() && html) text = htmlToPlainText(html).slice(0, MAX_TEXT_CHARS)
-
-  const receivedAt = validIso(email.created_at) ?? validIso(data.created_at) ?? (deps.now?.() ?? new Date()).toISOString()
 
   let conversation = await findThread({ store, senderAddress: sender.address, messageId, inReplyTo, references, subject })
 
@@ -174,7 +167,7 @@ async function ingestReceivedEmail(data: ReceivedEventData, deps: WebhookDeps): 
     const linkedUser = senderVerified && !automated ? await store.findUserByEmail(sender.address) : null
     const result = await store.createConversation({
       reference_code: generateReferenceCode(),
-      subject: subject || "(no subject)",
+      subject: subject || NO_SUBJECT,
       customer_email: sender.address,
       customer_name: sender.name,
       customer_user_id: linkedUser?.id ?? null,
@@ -212,30 +205,16 @@ async function ingestReceivedEmail(data: ReceivedEventData, deps: WebhookDeps): 
     client_request_id: null,
     delivery_status: "received",
     delivery_error_code: null,
-    auth_spf: authentication?.spf ?? null,
-    auth_dkim: authentication?.dkim ?? null,
-    auth_dmarc: authentication?.dmarc ?? null,
+    auth_spf: authentication.spf,
+    auth_dkim: authentication.dkim,
+    auth_dmarc: authentication.dmarc,
     sender_verified: senderVerified,
     is_auto_reply: automated,
     created_at: receivedAt,
   })
   if (!created) return { status: "processed", note: "duplicate_email" }
 
-  const attachments = (email.attachments ?? []).slice(0, MAX_ATTACHMENTS)
-  await store.insertAttachments(
-    attachments.map((attachment) => ({
-      message_id: message.id,
-      conversation_id: conversation.id,
-      resend_email_id: data.email_id,
-      resend_attachment_id: attachment.id,
-      filename: attachment.filename?.slice(0, 255) ?? null,
-      content_type: attachment.content_type?.slice(0, 255) ?? null,
-      size_bytes: typeof attachment.size === "number" ? attachment.size : null,
-      content_disposition: attachment.content_disposition ?? null,
-      content_id: attachment.content_id ?? null,
-      is_risky: isRiskyAttachment(attachment.filename, attachment.content_type),
-    })),
-  )
+  await store.insertAttachments(attachmentRows(email, message))
 
   await store.recordInbound(conversation.id, previewText(text || subject), receivedAt, !automated)
   return { status: "processed" }

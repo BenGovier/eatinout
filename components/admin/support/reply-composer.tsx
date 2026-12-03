@@ -4,20 +4,31 @@ import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from "rea
 import { Loader2, Send } from "lucide-react"
 import { toast } from "react-toastify"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Textarea } from "@/components/ui/textarea"
-import { describeError, supportFetch, SupportRequestError, type ConversationDetail } from "@/lib/support/client"
+import {
+  describeError,
+  supportFetch,
+  SupportRequestError,
+  type ConversationDetail,
+  type SenderVerification,
+} from "@/lib/support/client"
 
 const MAX_LENGTH = 10_000
 
 interface Props {
   conversationId: string
   recipient: string
+  verification: SenderVerification
   onSent: (detail: ConversationDetail) => Promise<void>
 }
 
-export function ReplyComposer({ conversationId, recipient, onSent }: Props) {
+export function ReplyComposer({ conversationId, recipient, verification, onSent }: Props) {
   const textareaId = useId()
+  const confirmId = useId()
   const [body, setBody] = useState("")
+  const [confirmed, setConfirmed] = useState(false)
+  const blocked = verification === "failed" && !confirmed
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // One ID per reply. It is kept after a failure, so pressing Send again retries the same reply
@@ -26,7 +37,7 @@ export function ReplyComposer({ conversationId, recipient, onSent }: Props) {
 
   async function send(event?: FormEvent) {
     event?.preventDefault()
-    if (sending || !body.trim()) return
+    if (sending || blocked || !body.trim()) return
 
     setSending(true)
     setError(null)
@@ -55,9 +66,10 @@ export function ReplyComposer({ conversationId, recipient, onSent }: Props) {
   }
 
   return (
-    <form onSubmit={send} className="flex flex-col gap-2 border-t bg-background p-3">
+    <form onSubmit={send} className="flex shrink-0 flex-col gap-2 border-t bg-background p-3">
       <label htmlFor={textareaId} className="text-xs text-muted-foreground">
         Reply to <span className="font-medium text-foreground">{recipient}</span> as info@eatinout.com
+        {verification === "unknown" && " · sender not verified, don't include account details"}
       </label>
       <Textarea
         id={textareaId}
@@ -73,6 +85,20 @@ export function ReplyComposer({ conversationId, recipient, onSent }: Props) {
         disabled={sending}
         className="resize-y text-sm leading-relaxed"
       />
+      {verification === "failed" && (
+        <div className="flex items-start gap-2 text-sm leading-relaxed">
+          <Checkbox
+            id={confirmId}
+            checked={confirmed}
+            onCheckedChange={(value) => setConfirmed(value === true)}
+            disabled={sending}
+            className="mt-0.5"
+          />
+          <label htmlFor={confirmId} className="text-muted-foreground">
+            {"I understand this sender failed authentication, and my reply contains no account details."}
+          </label>
+        </div>
+      )}
       {error && (
         <p role="alert" className="text-sm leading-relaxed text-destructive">
           {error}
@@ -83,7 +109,7 @@ export function ReplyComposer({ conversationId, recipient, onSent }: Props) {
           {body.length > MAX_LENGTH - 500 ? `${MAX_LENGTH - body.length} characters left · ` : ""}
           Ctrl/Cmd + Enter to send
         </span>
-        <Button type="submit" size="sm" disabled={sending || !body.trim()}>
+        <Button type="submit" size="sm" disabled={sending || blocked || !body.trim()}>
           {sending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <Send className="mr-1.5 h-4 w-4" aria-hidden />}
           {sending ? "Sending…" : "Send reply"}
         </Button>

@@ -100,6 +100,9 @@ export function createFakeStore() {
       if (conversation) conversation.unread_count = 0
     },
 
+    async getMessage(id) {
+      return messages.find((m) => m.id === id) ?? null
+    },
     async findMessageByResendEmailId(id) {
       return messages.find((m) => m.resend_email_id === id) ?? null
     },

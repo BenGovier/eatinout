@@ -30,6 +30,7 @@ export interface SupportStore {
   recordInbound(conversationId: string, preview: string, at: string, countUnread: boolean): Promise<void>
   markRead(conversationId: string): Promise<void>
 
+  getMessage(id: string): Promise<MessageRow | null>
   findMessageByResendEmailId(resendEmailId: string): Promise<MessageRow | null>
   findMessageByClientRequestId(clientRequestId: string): Promise<MessageRow | null>
   insertMessage(input: NewMessage): Promise<{ message: MessageRow; created: boolean }>
@@ -196,6 +197,10 @@ export function createSupabaseSupportStore(getClient: () => Promise<SupabaseClie
         (await db()).from("support_conversations").update({ unread_count: 0 }).eq("id", conversationId),
         "reset_unread",
       )
+    },
+
+    async getMessage(id) {
+      return single((await db()).from("support_messages").select("*").eq("id", id).maybeSingle(), "get_message")
     },
 
     async findMessageByResendEmailId(resendEmailId) {

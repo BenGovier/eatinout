@@ -10,7 +10,7 @@ importers:
     dependencies:
       '@auth/core':
         specifier: latest
-        version: 0.41.3
+        version: 0.41.3(nodemailer@10.1.1)
       '@azure/storage-blob':
         specifier: ^12.31.0
         version: 12.33.0
@@ -212,6 +212,9 @@ importers:
       nodemailer:
         specifier: latest
         version: 10.1.1
+      postal-mime:
+        specifier: ^2.7.6
+        version: 2.7.6
       rate-limiter-flexible:
         specifier: ^9.1.1
         version: 9.1.1
@@ -4004,14 +4007,6 @@ snapshots:
 
   '@alloc/quick-lru@5.3.0': {}
 
-  '@auth/core@0.41.3':
-    dependencies:
-      '@panva/hkdf': 1.2.1
-      jose: 6.2.10
-      oauth4webapi: 3.8.7
-      preact: 10.24.3
-      preact-render-to-string: 6.5.11(preact@10.24.3)
-
   '@auth/core@0.41.3(nodemailer@10.1.1)':
     dependencies:
       '@panva/hkdf': 1.2.1
@@ -4021,7 +4016,6 @@ snapshots:
       preact-render-to-string: 6.5.11(preact@10.24.3)
     optionalDependencies:
       nodemailer: 10.1.1
-    optional: true
 
   '@azure/abort-controller@2.2.0':
     dependencies:

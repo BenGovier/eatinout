@@ -1,6 +1,8 @@
 import { displayName, type SupportAdmin } from "@/lib/support/auth"
 import { SupportError } from "@/lib/support/errors"
+import { messageNeedsRecovery } from "@/lib/support/recovery"
 import type { SupportStore } from "@/lib/support/store"
+import { classifySender } from "@/lib/support/verification"
 import { CONVERSATION_STATUSES, type ConversationRow, type ConversationStatus, type SupportUser } from "@/lib/support/types"
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -104,6 +106,11 @@ export async function getConversationDetail(id: string, store: SupportStore) {
       deliveryStatus: message.delivery_status,
       deliveryErrorCode: message.delivery_error_code,
       senderVerified: message.sender_verified,
+      verification:
+        message.direction === "inbound"
+          ? classifySender({ spf: message.auth_spf, dkim: message.auth_dkim, dmarc: message.auth_dmarc })
+          : ("verified" as const),
+      contentMissing: messageNeedsRecovery(message),
       authentication: { spf: message.auth_spf, dkim: message.auth_dkim, dmarc: message.auth_dmarc },
       isAutoReply: message.is_auto_reply,
       sentBy: message.sent_by_admin_id

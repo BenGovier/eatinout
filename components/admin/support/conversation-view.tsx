@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import useSWR from "swr"
 import { formatDateTime } from "@/lib/support/format"
-import { ArrowLeft, Loader2, ShieldAlert } from "lucide-react"
+import { ArrowLeft, Info, Loader2, ShieldAlert } from "lucide-react"
 import { toast } from "react-toastify"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -16,7 +16,16 @@ import {
   supportFetch,
   type ConversationDetail,
   type ConversationStatus,
+  type SenderVerification,
+  type SupportMessage,
 } from "@/lib/support/client"
+
+/** The most recent customer-written message decides how much the thread's sender can be trusted. */
+function threadVerification(messages: SupportMessage[], fallbackVerified: boolean): SenderVerification {
+  const inbound = messages.filter((message) => message.direction === "inbound")
+  const latest = [...inbound].reverse().find((message) => !message.isAutoReply) ?? inbound[inbound.length - 1]
+  return latest?.verification ?? (fallbackVerified ? "verified" : "unknown")
+}
 
 const UNASSIGNED = "__unassigned__"
 
@@ -38,7 +47,8 @@ interface Props {
 export function ConversationView({ conversationId, currentAdminId, onBack, onChanged }: Props) {
   const detailUrl = `/api/admin/support/conversations/${conversationId}`
   const [saving, setSaving] = useState(false)
-  const bottomRef = useRef<HTMLDivElement>(null)
+  const [recoveringId, setRecoveringId] = useState<string | null>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
 
   const { data, error, isLoading, mutate } = useSWR<ConversationDetail>(`${detailUrl}?markRead=1`, supportFetch, {
     refreshInterval: 30_000,
@@ -50,9 +60,29 @@ export function ConversationView({ conversationId, currentAdminId, onBack, onCha
   )
 
   const messageCount = data?.messages.length ?? 0
+  // Scrolls only the message pane, so the page and the pinned reply box never move.
   useEffect(() => {
-    if (messageCount > 0) bottomRef.current?.scrollIntoView({ block: "end" })
+    const pane = scrollRef.current
+    if (messageCount > 0 && pane) pane.scrollTop = pane.scrollHeight
   }, [messageCount])
+
+  async function recover(messageId: string) {
+    setRecoveringId(messageId)
+    try {
+      const updated = await supportFetch<ConversationDetail & { updatedFields: string[] }>(
+        `/api/admin/support/messages/${messageId}/recover`,
+        { method: "POST" },
+      )
+      await mutate(updated, { revalidate: false })
+      onChanged()
+      if (updated.updatedFields.length > 0) toast.success("Email content retrieved from Resend.")
+      else toast.info("Resend has no further content for this email.")
+    } catch (recoverError) {
+      toast.error(describeError(recoverError))
+    } finally {
+      setRecoveringId(null)
+    }
+  }
 
   async function update(patch: { status?: ConversationStatus; assignedAdminId?: string | null }) {
     setSaving(true)
@@ -90,10 +120,11 @@ export function ConversationView({ conversationId, currentAdminId, onBack, onCha
   const { conversation, messages, customer, audit } = data
   const admins = assignees.data?.admins ?? []
   const assignedValue = conversation.assignedAdmin?.id ?? UNASSIGNED
+  const verification = threadVerification(messages, conversation.senderVerified)
 
   return (
     <>
-      <header className="flex flex-col gap-3 border-b p-3 md:p-4">
+      <header className="flex shrink-0 flex-col gap-3 border-b p-3 md:p-4">
         <div className="flex items-start gap-2">
           <Button variant="ghost" size="icon" className="shrink-0 md:hidden" onClick={onBack} aria-label="Back to conversations">
             <ArrowLeft className="h-4 w-4" aria-hidden />
@@ -153,21 +184,35 @@ export function ConversationView({ conversationId, currentAdminId, onBack, onCha
           {saving && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Saving" />}
         </div>
 
-        {!conversation.senderVerified && (
-          <p className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-2 text-sm leading-relaxed text-destructive">
+        {verification === "failed" && (
+          <p
+            role="alert"
+            className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-2 text-sm leading-relaxed text-destructive"
+          >
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-            {"The sender's address could not be verified (no DKIM or DMARC pass). It may be spoofed, so it has not been linked to a customer account. Do not share account details without confirming identity."}
+            {"This email failed sender authentication (DMARC, or both SPF and DKIM, failed), so the address may be spoofed. It has not been linked to a customer account. Do not share account details or make account changes."}
+          </p>
+        )}
+        {verification === "unknown" && (
+          <p className="flex items-start gap-2 rounded-md border bg-muted/60 p-2 text-sm leading-relaxed text-muted-foreground">
+            <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            {"Sender not verified: Resend found no DKIM or DMARC pass, which is common for forwarded mail and isn't evidence of spoofing. The conversation hasn't been linked to a customer account, so confirm identity before sharing account details."}
           </p>
         )}
       </header>
 
-      <div className="flex-1 overflow-y-auto">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="flex flex-col gap-4 p-3 md:p-4">
           <CustomerPanel customer={customer} />
           <ol className="flex flex-col gap-3" aria-label="Messages">
             {messages.map((message) => (
               <li key={message.id}>
-                <MessageCard message={message} />
+                <MessageCard
+                  message={message}
+                  onRecover={recover}
+                  recovering={recoveringId === message.id}
+                  recoverDisabled={recoveringId !== null}
+                />
               </li>
             ))}
           </ol>
@@ -188,13 +233,13 @@ export function ConversationView({ conversationId, currentAdminId, onBack, onCha
               </ul>
             </details>
           )}
-          <div ref={bottomRef} />
         </div>
       </div>
 
       <ReplyComposer
         conversationId={conversationId}
         recipient={conversation.customerEmail}
+        verification={verification}
         onSent={async (updated) => {
           await mutate(updated, { revalidate: false })
           onChanged()

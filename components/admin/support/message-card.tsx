@@ -2,11 +2,13 @@
 
 import { useState } from "react"
 import { formatDateTime } from "@/lib/support/format"
-import { AlertTriangle, Bot, Paperclip } from "lucide-react"
+import { AlertTriangle, Bot, Loader2, Paperclip, RefreshCw, ShieldQuestion } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { DeliveryBadge } from "@/components/admin/support/status-badge"
 import type { SupportMessage } from "@/lib/support/client"
 import { cn } from "@/lib/utils"
+import { describeAuthResult } from "@/lib/support/verification"
 
 /**
  * Renders untrusted email HTML in a fully sandboxed iframe: no scripts, no forms, no same-origin
@@ -24,9 +26,17 @@ function formatSize(bytes: number | null) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-export function MessageCard({ message }: { message: SupportMessage }) {
+interface Props {
+  message: SupportMessage
+  onRecover?: (messageId: string) => void
+  recovering?: boolean
+  recoverDisabled?: boolean
+}
+
+export function MessageCard({ message, onRecover, recovering = false, recoverDisabled = false }: Props) {
   const [showHtml, setShowHtml] = useState(false)
   const outbound = message.direction === "outbound"
+  const hasBody = Boolean(message.text.trim() || message.html)
   const sender = outbound
     ? `${message.sentBy?.name ?? "EatinOut"} (as ${message.fromEmail})`
     : message.fromName
@@ -49,9 +59,14 @@ export function MessageCard({ message }: { message: SupportMessage }) {
               <Bot className="h-3 w-3" aria-hidden /> Automated
             </Badge>
           )}
-          {!outbound && !message.senderVerified && (
+          {!outbound && message.verification === "failed" && (
             <Badge variant="destructive" className="gap-1 font-normal">
-              <AlertTriangle className="h-3 w-3" aria-hidden /> Unverified sender
+              <AlertTriangle className="h-3 w-3" aria-hidden /> Failed authentication
+            </Badge>
+          )}
+          {!outbound && message.verification === "unknown" && (
+            <Badge variant="outline" className="gap-1 font-normal text-muted-foreground">
+              <ShieldQuestion className="h-3 w-3" aria-hidden /> Not verified
             </Badge>
           )}
           {outbound && <DeliveryBadge status={message.deliveryStatus} />}
@@ -60,8 +75,35 @@ export function MessageCard({ message }: { message: SupportMessage }) {
 
       {showHtml && message.html ? (
         <SafeHtmlFrame html={message.html} title={`Original formatting of message from ${sender}`} />
+      ) : hasBody ? (
+        <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{message.text}</p>
       ) : (
-        <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{message.text || "(empty message)"}</p>
+        <p className="text-sm italic leading-relaxed text-muted-foreground">
+          {message.contentMissing ? "The content of this email wasn't retrieved." : "(no text content)"}
+        </p>
+      )}
+
+      {!outbound && message.contentMissing && onRecover && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed p-2 text-sm">
+          <span className="text-muted-foreground">
+            {hasBody ? "The subject wasn't retrieved." : "Fetch the original email again from Resend."}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="ml-auto"
+            disabled={recoverDisabled}
+            onClick={() => onRecover(message.id)}
+          >
+            {recovering ? (
+              <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />
+            ) : (
+              <RefreshCw className="mr-1.5 h-4 w-4" aria-hidden />
+            )}
+            {recovering ? "Retrieving…" : "Retrieve from Resend"}
+          </Button>
+        </div>
       )}
 
       {message.attachments.length > 0 && (
@@ -96,8 +138,8 @@ export function MessageCard({ message }: { message: SupportMessage }) {
         )}
         {!outbound && (
           <span>
-            SPF {message.authentication.spf ?? "n/a"} · DKIM {message.authentication.dkim ?? "n/a"} · DMARC{" "}
-            {message.authentication.dmarc ?? "n/a"}
+            SPF {describeAuthResult(message.authentication.spf)} · DKIM {describeAuthResult(message.authentication.dkim)} ·
+            DMARC {describeAuthResult(message.authentication.dmarc)}
           </span>
         )}
         {outbound && message.deliveryErrorCode && <span className="text-destructive">Error: {message.deliveryErrorCode}</span>}

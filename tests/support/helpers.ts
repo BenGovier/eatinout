@@ -41,8 +41,17 @@ export interface FakeReceivedEmail {
   html?: string | null
   message_id?: string
   headers?: Record<string, string>
-  attachments?: Array<{ id: string; filename: string; content_type: string; size: number }>
+  attachments?: Array<{
+    id: string
+    filename: string
+    content_type: string
+    size: number
+    content_disposition?: string
+    content_id?: string | null
+  }>
   authentication?: { spf?: string; dkim?: string; dmarc?: string } | null
+  received_for?: string[]
+  raw?: { download_url: string; expires_at: string } | null
   created_at?: string
 }
 
