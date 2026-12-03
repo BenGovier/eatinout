@@ -55,6 +55,18 @@ export function createMailTransport() {
 /** Error details that are safe to log: never includes credentials or message content. */
 export function describeMailError(error: unknown) {
   if (!(error instanceof Error)) return { name: "UnknownError" }
+
+  if (error.name === "GraphMailError") {
+    const { stage, status, code, aadsts, requestId } = error as Error & {
+      stage?: string
+      status?: number
+      code?: string
+      aadsts?: number
+      requestId?: string
+    }
+    return { name: error.name, stage, status, code, aadsts, requestId }
+  }
+
   const { code, responseCode } = error as Error & { code?: string; responseCode?: number }
   return { name: error.name, code, responseCode }
 }

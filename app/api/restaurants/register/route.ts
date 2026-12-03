@@ -241,7 +241,8 @@ export async function POST(req: any) {
       await sendEmail(
         normalizedEmail,
         `Eatinout - We've received your registration for ${data.restaurantName}`,
-        emailHtml
+        emailHtml,
+        { saveToSentItems: true }
       );
     } catch (error: any) {
       console.error("Error sending registration email:", error);

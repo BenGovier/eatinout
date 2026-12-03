@@ -454,7 +454,8 @@ export async function DELETE(req: Request) {
           await sendEmail(
             user.email,
             "Your Eatinout free trial has been cancelled",
-            emailHtml
+            emailHtml,
+            { saveToSentItems: true }
           );
         } catch (emailError) {
           console.error(
@@ -532,7 +533,8 @@ export async function DELETE(req: Request) {
         await sendEmail(
           user.email,
           "Your Eatinout membership cancellation is scheduled",
-          emailHtml
+          emailHtml,
+          { saveToSentItems: true }
         );
       } catch (emailError) {
         console.error("[subscriptions] Failed to send cancellation email:", emailError);
@@ -852,7 +854,8 @@ export async function PATCH(req: Request) {
           await sendEmail(
             user.email,
             "Your Eatinout membership is active again",
-            emailHtml
+            emailHtml,
+            { saveToSentItems: true }
           );
         } catch (emailError) {
           console.error("[subscriptions] Failed to send reactivation email:", emailError);
