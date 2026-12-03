@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ArrowLeft, Building2, User, Calendar, MessageSquare } from "lucide-react"
 import { toast } from "react-toastify"
 import { InlineWidget } from "react-calendly";
+import { ContactHoneypot } from "@/components/contact/contact-honeypot"
 
 type Step = "select" | "restaurant" | "user"
 type RestaurantAction = "calendly" | "message" | null
@@ -30,6 +31,7 @@ export default function ContactPage() {
         userName: "",
         userEmail: "",
         userMessage: "",
+        website: "",
     })
     const [errors, setErrors] = useState<Record<string, string>>({})
 
@@ -48,6 +50,7 @@ export default function ContactPage() {
             userName: "",
             userEmail: "",
             userMessage: "",
+            website: "",
         })
         setErrors({})
     }
@@ -113,6 +116,7 @@ export default function ContactPage() {
                     location: form.location,
                     enquiryType: form.enquiryType,
                     message: type === "restaurant" ? form.message : form.userMessage,
+                    website: form.website,
                 }),
             })
             const data = await res.json()
@@ -332,6 +336,8 @@ export default function ContactPage() {
                                         {errors.message && <p className="text-red-500 text-sm">{errors.message}</p>}
                                     </div>
 
+                                    <ContactHoneypot value={form.website} onChange={handleChange} />
+
                                     <Button
                                         disabled={loading}
                                         onClick={() => handleSubmit("restaurant")}
@@ -413,6 +419,8 @@ export default function ContactPage() {
                                     />
                                     {errors.userMessage && <p className="text-red-500 text-sm">{errors.userMessage}</p>}
                                 </div>
+
+                                <ContactHoneypot value={form.website} onChange={handleChange} />
 
                                 <Button
                                     disabled={loading}

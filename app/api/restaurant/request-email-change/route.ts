@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import nodemailer from "nodemailer";
+import sendEmail from "@/lib/sendEmail";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { setOtpDb } from "@/lib/otp-store";
 
@@ -28,19 +28,10 @@ export async function POST(req: Request) {
     // Save OTP in Supabase
     await setOtpDb({ email: newEmail, otp, expiry });
 
-    const transporter = nodemailer.createTransport({
-      host: "smtp.office365.com",
-      port: 587,
-      secure: false,
-      auth: { user: "Info@eatinout.com", pass: "ChopsY123!" },
-      tls: { ciphers: "SSLv3" },
-    });
-
-    await transporter.sendMail({
-      from: '"EatinOut Info" <Info@eatinout.com>',
-      to: newEmail,
-      subject: "OTP Verification",
-      html: `
+    await sendEmail(
+      newEmail,
+      "OTP Verification",
+      `
   <div style="font-family: 'Arial', sans-serif; background-color: #f9fafb; padding: 20px;">
     <div style="max-width: 600px; margin: auto; background: #ffffff; border-radius: 10px; padding: 30px; text-align: center; box-shadow: 0 4px 8px rgba(0,0,0,0.1);">
       <h2 style="color: #111827; margin-bottom: 10px;">Verify Your Email</h2>
@@ -61,7 +52,8 @@ export async function POST(req: Request) {
     </div>
   </div>
   `,
-    });
+      { fromName: "EatinOut Info" },
+    );
 
     return NextResponse.json({ success: true, message: "OTP sent" });
   } catch (err: any) {

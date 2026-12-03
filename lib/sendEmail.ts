@@ -1,27 +1,28 @@
-import nodemailer from "nodemailer";
+import { createMailTransport, describeMailError, MAIL_FROM_ADDRESS } from "@/lib/mail/transport";
 
-const sendEmail = async (to: string, subject: string, html: string) => {
+const DEFAULT_FROM_NAME = "Eatinout";
+
+export interface SendEmailOptions {
+  fromName?: string;
+  replyTo?: { name: string; address: string };
+  headers?: Record<string, string>;
+}
+
+const sendEmail = async (to: string, subject: string, html: string, options: SendEmailOptions = {}) => {
   try {
-    const transporter = nodemailer.createTransport({
-      host: "smtp.office365.com",
-      port: 587,
-      secure: false, // Use STARTTLS // true for port 465
-      auth: {
-        user: "Info@eatinout.com",
-        pass: "ChopsY123!",
-      },
-    });
+    const transporter = createMailTransport();
 
-    const mailOptions = {
-      from: '"Eatinout" <Info@eatinout.com>',
+    await transporter.sendMail({
+      from: { name: options.fromName ?? DEFAULT_FROM_NAME, address: MAIL_FROM_ADDRESS },
       to,
       subject,
       html,
-    };
-    await transporter.sendMail(mailOptions);
+      replyTo: options.replyTo,
+      headers: options.headers,
+    });
     console.log(`✅ Email sent to ${to}`);
   } catch (error) {
-    console.error("❌ Error sending email:", error);
+    console.error("❌ Error sending email:", describeMailError(error));
     throw new Error("Failed to send email");
   }
 };
