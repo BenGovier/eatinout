@@ -116,6 +116,13 @@ export default function AdminLayout({
                     Leads
                   </Link>
                   <Link
+                    href="/admin/support"
+                    className="block px-3 py-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800"
+                    onClick={() => setIsMobileMenuOpen(false)}
+                  >
+                    Support Inbox
+                  </Link>
+                  <Link
                     href="/admin/restaurants"
                     className="block px-3 py-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800"
                     onClick={() => setIsMobileMenuOpen(false)}
@@ -201,6 +208,9 @@ export default function AdminLayout({
               </Link>
               <Link href="/admin/leads" className="block px-3 py-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800">
                 Leads
+              </Link>
+              <Link href="/admin/support" className="block px-3 py-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800">
+                Support Inbox
               </Link>
               <Link
                 href="/admin/restaurants"

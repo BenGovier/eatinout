@@ -12,6 +12,7 @@ const DEFAULT_RETRY_DELAY_MS = 500
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:/-]{1,256}$/
 const REPLY_TO_ADDRESS_PATTERN = /^[^\s@<>()",;:\\[\]]+@[^\s@<>()",;:\\[\]]+\.[^\s@<>()",;:\\[\]]+$/
 const CUSTOM_HEADER_NAME_PATTERN = /^X-[A-Za-z0-9-]+$/i
+const MESSAGE_ID_PATTERN = /^<[^<>\s@]{1,250}@[^<>\s@]{1,250}>$/
 const RETRYABLE_ERROR_NAMES = new Set(["rate_limit_exceeded", "concurrent_idempotent_requests"])
 
 export interface ResendMailMessage {
@@ -20,6 +21,10 @@ export interface ResendMailMessage {
   html: string
   replyTo?: { address: string }
   headers?: Record<string, string>
+  /** Plain-text alternative. Omitted for existing transactional emails, which stay HTML-only. */
+  text?: string
+  /** RFC 5322 threading headers for replies. Each value must be a single `<id@host>` Message-ID. */
+  threading?: { inReplyTo: string; references: string[] }
   /**
    * Stable key for the event this email represents (e.g. `welcome/<subscriptionId>`). Resend
    * accepts each key once per 24 hours, so repeated deliveries of the same event cannot send
@@ -74,7 +79,7 @@ export function getResendApiKey(): string {
 
 let cachedClient: { apiKey: string; client: Resend } | null = null
 
-function getResendClient(): Resend {
+export function getResendClient(): Resend {
   const apiKey = getResendApiKey()
   if (cachedClient?.apiKey !== apiKey) {
     cachedClient = { apiKey, client: new Resend(apiKey) }
@@ -114,16 +119,33 @@ function resolveIdempotencyKey(key?: string) {
   return key
 }
 
+function buildThreadingHeaders(threading?: ResendMailMessage["threading"]) {
+  if (!threading) return undefined
+
+  const ids = [threading.inReplyTo, ...threading.references]
+  if (threading.references.length > 20 || ids.some((id) => !MESSAGE_ID_PATTERN.test(id))) {
+    throw new ResendMailError({ stage: "validation", code: "invalid_threading_header" })
+  }
+  return {
+    "In-Reply-To": threading.inReplyTo,
+    References: (threading.references.length > 0 ? threading.references : [threading.inReplyTo]).join(" "),
+  }
+}
+
 export function buildResendPayload(message: ResendMailMessage) {
+  const customHeaders = sanitizeCustomHeaders(message.headers)
+  const threadingHeaders = buildThreadingHeaders(message.threading)
+  const headers = customHeaders || threadingHeaders ? { ...customHeaders, ...threadingHeaders } : undefined
+
   return {
     from: RESEND_FROM,
     to: [message.to],
     subject: message.subject,
     html: message.html,
     // An empty string stops Resend generating a plain-text part, matching the HTML-only emails sent today.
-    text: "",
+    text: message.text ?? "",
     replyTo: validateReplyTo(message.replyTo),
-    headers: sanitizeCustomHeaders(message.headers),
+    headers,
   }
 }
 
