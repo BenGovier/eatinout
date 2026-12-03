@@ -1,8 +1,11 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 
 const DESCRIPTIONS: Record<string, string> = {
-  RESEND_API_KEY: "Resend API key with sending and receiving access.",
-  RESEND_WEBHOOK_SECRET: "Signing secret of the Resend webhook pointing at /api/webhooks/resend.",
+  RESEND_API_KEY: "Existing shared Resend team key that sends EatinOut emails. Support replies are sent with it.",
+  RESEND_INBOUND_API_KEY:
+    "API key from the separate EatinOut Resend team that receives support mail. Must differ from RESEND_API_KEY.",
+  RESEND_WEBHOOK_SECRET:
+    "Signing secret of the EatinOut team's webhook pointing at /api/webhooks/resend, subscribed to email.received.",
   SUPPORT_INBOUND_ADDRESS: "The Resend inbound address that receives the copies redirected from info@eatinout.com.",
   SUPPORT_INBOX_ENABLED: "Set to true once everything else is in place.",
   SUPABASE_SERVICE_ROLE_KEY: "Server-side Supabase key used to read and write the support tables.",

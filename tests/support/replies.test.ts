@@ -168,6 +168,17 @@ describe("delivery status events", () => {
     expect(messages[0]).toMatchObject({ delivery_status: "bounced", delivery_error_code: "bounced" })
   })
 
+  it("leaves a reply as sent, never delivered, until a matching delivery event arrives", async () => {
+    const { reply, store, messages } = await setup()
+    await reply()
+    expect(messages[0].delivery_status).toBe("sent")
+
+    // The receiving team's webhook never sees delivery events for mail sent by the sending team,
+    // and an event for any other email ID must not touch this reply.
+    await applyDeliveryEvent("email.delivered", { email_id: "other_team_email" }, store)
+    expect(messages[0].delivery_status).toBe("sent")
+  })
+
   it("ignores delivery events for EatinOut emails that are not support replies", async () => {
     const { store } = await setup()
     const result = await applyDeliveryEvent("email.delivered", { email_id: "welcome_email" }, store)

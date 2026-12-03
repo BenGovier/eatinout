@@ -1,9 +1,9 @@
 import type { NextRequest } from "next/server"
-import { getResendClient } from "@/lib/mail/resend"
 import { assertConversationId } from "@/lib/support/conversations"
 import { sanitizeFilename } from "@/lib/support/email"
 import { SupportError } from "@/lib/support/errors"
 import { withSupportAdmin } from "@/lib/support/http"
+import { getResendInboundClient } from "@/lib/support/resend-inbound"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -23,7 +23,7 @@ export async function GET(req: NextRequest, { params }: Context) {
     const attachment = await store.getAttachment(id)
     if (!attachment) throw new SupportError(404, "not_found")
 
-    const { data, error } = await getResendClient().emails.receiving.attachments.get({
+    const { data, error } = await getResendInboundClient().emails.receiving.attachments.get({
       emailId: attachment.resend_email_id,
       id: attachment.resend_attachment_id,
     })

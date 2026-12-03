@@ -15,7 +15,9 @@ export function StatusBadge({ status }: { status: ConversationStatus }) {
 
 const DELIVERY_LABELS: Record<string, string> = {
   sending: "Sending",
-  sent: "Sent",
+  // Resend accepted the reply. Delivery events go to the sending team, not to the inbox webhook,
+  // so this usually stays the final status rather than turning into "Delivered".
+  sent: "Sent (delivery not confirmed)",
   delivery_delayed: "Delayed",
   delivered: "Delivered",
   bounced: "Bounced",

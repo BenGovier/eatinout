@@ -6,8 +6,9 @@ import * as replyRoute from "@/app/api/admin/support/conversations/[id]/reply/ro
 import * as listRoute from "@/app/api/admin/support/conversations/route"
 import * as webhookRoute from "@/app/api/webhooks/resend/route"
 import { setSupportStoreForTesting } from "@/lib/support/store"
+import type { AttachmentRow } from "@/lib/support/types"
 import { createFakeStore, makeUser } from "./fake-store"
-import { TEST_ENV } from "./helpers"
+import { createResend, receivedEvent, signWebhook, TEST_ENV } from "./helpers"
 
 // Hoisted above the imports: lib/auth-admin reads JWT_SECRET when it is first imported.
 vi.hoisted(() => {
@@ -15,10 +16,21 @@ vi.hoisted(() => {
 })
 
 const sendViaResend = vi.hoisted(() => vi.fn(async () => ({ id: "resend_sent_1" })))
+// The sending team's client must never be used to read received mail or attachments.
+const getResendClient = vi.hoisted(() =>
+  vi.fn(() => {
+    throw new Error("sending client used for receiving")
+  }),
+)
 vi.mock("@/lib/mail/resend", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/mail/resend")>()),
   sendViaResend,
+  getResendClient,
 }))
+
+const inbound = vi.hoisted(() => ({ client: null as unknown }))
+const getResendInboundClient = vi.hoisted(() => vi.fn(() => inbound.client))
+vi.mock("@/lib/support/resend-inbound", () => ({ getResendInboundClient }))
 
 const ORIGIN = "http://localhost:3000"
 const UUID = "3d6f0a2b-1c4e-4f5a-9b8c-7d6e5f4a3b2c"
@@ -30,11 +42,15 @@ beforeEach(() => {
   fake = createFakeStore()
   setSupportStoreForTesting(fake.store)
   sendViaResend.mockClear()
+  getResendClient.mockClear()
+  getResendInboundClient.mockClear()
+  inbound.client = null
 })
 
 afterEach(() => {
   setSupportStoreForTesting(null)
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
 })
 
 function token(claims: Record<string, unknown>, secret: string = TEST_ENV.JWT_SECRET) {
@@ -141,6 +157,36 @@ describe("admin support API access control", () => {
     })
     expect(response.status).toBe(401)
   })
+
+  it("downloads attachments through the receiving team's client", async () => {
+    const conversation = await seedConversation()
+    const attachment: AttachmentRow = {
+      id: UUID,
+      message_id: "8b1c2d3e-4f5a-4b6c-9d7e-0f1a2b3c4d5e",
+      conversation_id: conversation.id,
+      resend_email_id: "email_in_1",
+      resend_attachment_id: "att_1",
+      filename: "receipt.pdf",
+      content_type: "application/pdf",
+      size_bytes: 10,
+      content_disposition: "attachment",
+      content_id: null,
+      is_risky: false,
+      created_at: "2026-12-01T09:00:00.000Z",
+    }
+    fake.attachments.push(attachment)
+    const getAttachment = vi.fn(async () => ({ data: { download_url: "https://files.resend.example/att_1" }, error: null }))
+    inbound.client = { emails: { receiving: { attachments: { get: getAttachment } } } }
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("file-bytes", { headers: { "content-length": "10" } })))
+
+    const { cookie } = adminToken()
+    const response = await attachmentRoute.GET(request(`/api/admin/support/attachments/${UUID}`, { cookie }), {
+      params: Promise.resolve({ id: UUID }),
+    })
+    expect(response.status).toBe(200)
+    expect(getAttachment).toHaveBeenCalledWith({ emailId: "email_in_1", id: "att_1" })
+    expect(getResendClient).not.toHaveBeenCalled()
+  })
 })
 
 describe("reply endpoint", () => {
@@ -206,5 +252,27 @@ describe("webhook endpoint", () => {
     )
     expect(response.status).toBe(400)
     expect(fake.events.size).toBe(0)
+  })
+
+  it("is inactive when the receiving key is missing, even with everything else set", async () => {
+    vi.stubEnv("RESEND_INBOUND_API_KEY", "")
+    const response = await webhookRoute.POST(request("/api/webhooks/resend", { method: "POST", body: {} }))
+    expect(response.status).toBe(503)
+    expect(getResendInboundClient).not.toHaveBeenCalled()
+  })
+
+  it("fetches received mail with the receiving team's client, never the sending one", async () => {
+    const { resend, get } = createResend([
+      { id: "email_in_1", from: "Jamie <jamie@example.com>", subject: "Card not working", text: "Hi" },
+    ])
+    inbound.client = resend
+    const payload = receivedEvent("email_in_1")
+    const response = await webhookRoute.POST(
+      new NextRequest(`${ORIGIN}/api/webhooks/resend`, { method: "POST", headers: signWebhook(payload), body: payload }),
+    )
+    expect(response.status).toBe(200)
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(getResendClient).not.toHaveBeenCalled()
+    expect(fake.messages).toHaveLength(1)
   })
 })

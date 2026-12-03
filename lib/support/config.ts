@@ -23,9 +23,14 @@ export function getSupportConfig(env: NodeJS.ProcessEnv = process.env): SupportC
   const missing: string[] = []
   const inboundAddress = env.SUPPORT_INBOUND_ADDRESS?.trim().toLowerCase() ?? ""
   const webhookSecret = env.RESEND_WEBHOOK_SECRET?.trim() ?? ""
+  const sendingKey = env.RESEND_API_KEY?.trim() ?? ""
+  const inboundKey = env.RESEND_INBOUND_API_KEY?.trim() ?? ""
 
   if (env.SUPPORT_INBOX_ENABLED?.trim() !== "true") missing.push("SUPPORT_INBOX_ENABLED")
-  if (!env.RESEND_API_KEY?.trim().startsWith("re_")) missing.push("RESEND_API_KEY")
+  // Replies are sent through the shared sending team; received mail lives in the separate EatinOut
+  // team, so the receiving key must be its own key, never a copy of the sending one.
+  if (!sendingKey.startsWith("re_")) missing.push("RESEND_API_KEY")
+  if (!inboundKey.startsWith("re_") || inboundKey === sendingKey) missing.push("RESEND_INBOUND_API_KEY")
   if (!webhookSecret.startsWith("whsec_")) missing.push("RESEND_WEBHOOK_SECRET")
   if (!EMAIL_PATTERN.test(inboundAddress) || inboundAddress === SUPPORT_MAILBOX_ADDRESS) {
     missing.push("SUPPORT_INBOUND_ADDRESS")

@@ -9,7 +9,8 @@ export const INBOUND_ADDRESS = "support@inbound.eatinout.com"
 
 export const TEST_ENV = {
   SUPPORT_INBOX_ENABLED: "true",
-  RESEND_API_KEY: "re_test_key",
+  RESEND_API_KEY: "re_test_sending_key",
+  RESEND_INBOUND_API_KEY: "re_test_inbound_key",
   RESEND_WEBHOOK_SECRET: WEBHOOK_SECRET,
   SUPPORT_INBOUND_ADDRESS: INBOUND_ADDRESS,
   JWT_SECRET: "test-jwt-secret",
@@ -47,7 +48,7 @@ export interface FakeReceivedEmail {
 
 /** A Resend client whose signature verification is real and whose received-email API is a stub. */
 export function createResend(emails: FakeReceivedEmail[] = []) {
-  const real = new Resend(TEST_ENV.RESEND_API_KEY)
+  const real = new Resend(TEST_ENV.RESEND_INBOUND_API_KEY)
   const get = vi.fn(async (id: string) => {
     const email = emails.find((e) => e.id === id)
     if (!email) return { data: null, error: { name: "not_found", message: "Not found" } }

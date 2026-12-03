@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server"
-import { getResendClient } from "@/lib/mail/resend"
 import { getSupportConfig } from "@/lib/support/config"
 import { handleResendWebhook, MAX_WEBHOOK_BODY_BYTES } from "@/lib/support/inbound"
+import { getResendInboundClient } from "@/lib/support/resend-inbound"
 import { getSupportStore } from "@/lib/support/store"
 
 export const runtime = "nodejs"
@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
 
   const result = await handleResendWebhook(
     { rawBody, headers: req.headers },
-    { store: getSupportStore(), config, resend: getResendClient() },
+    { store: getSupportStore(), config, resend: getResendInboundClient() },
   )
   return NextResponse.json(result.body, { status: result.status })
 }
