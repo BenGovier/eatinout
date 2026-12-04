@@ -35,7 +35,7 @@ import {
   type CustomerProfile,
 } from "@/lib/support/client"
 import { formatDate, formatRelative } from "@/lib/support/format"
-import { LINK_NOTE_MAX, LINK_NOTE_MIN } from "@/lib/support/linking"
+import { LINK_NOTE_MAX, LINK_NOTE_MIN, isMeaningfulNote } from "@/lib/support/linking"
 import { cn } from "@/lib/utils"
 
 export function customerPanelKey(conversationId: string) {
@@ -98,10 +98,10 @@ function LinkStatus({ link }: { link: NonNullable<CustomerPanelData["link"]> }) 
   return (
     <div className="flex flex-col gap-1 rounded-md border border-dashed border-destructive/40 p-3 text-sm">
       <span className="flex items-center gap-1.5 font-medium text-destructive">
-        <ShieldQuestion className="h-4 w-4" aria-hidden /> Linked for context — not verified
+        <ShieldQuestion className="h-4 w-4" aria-hidden /> Verification not recorded
       </span>
       <span className="leading-relaxed text-muted-foreground">
-        {"Don't disclose or change account details."}
+        {"Don't disclose or change account details until identity is verified."}
         {byline && ` Linked by ${byline}.`}
       </span>
       {link.note && <q className="leading-relaxed">{link.note}</q>}
@@ -232,7 +232,7 @@ function UnlinkDialog({
   const [note, setNote] = useState("")
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const valid = note.trim().length >= LINK_NOTE_MIN
+  const valid = isMeaningfulNote(note)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -277,6 +277,11 @@ function UnlinkDialog({
             placeholder="e.g. Sender confirmed this is a different person sharing the address."
             className="text-sm leading-relaxed"
           />
+          {!valid && (
+            <span className="text-xs text-muted-foreground">
+              {`Explain why in a sentence (at least ${LINK_NOTE_MIN} characters)`}
+            </span>
+          )}
           {error && (
             <p role="alert" className="text-sm leading-relaxed text-destructive">
               {error}

@@ -12,6 +12,10 @@ import type {
 
 type EventStatus = "processing" | "processed" | "ignored" | "failed"
 
+/** Copied from the customer-linking migration; customer-linking.test.ts asserts they stay in sync. */
+export const SQL_LINK_METHODS: readonly string[] = ["phone_verified", "account_details_verified", "other_verified"]
+export const SQL_NOTE_PATTERN = /(\p{L}{2,}\P{L}+){2}\p{L}{2,}/u
+
 /** In-memory SupportStore with the same uniqueness guarantees as the SQL migration. */
 export function createFakeStore(options: { linkingMigrated: boolean } = { linkingMigrated: true }) {
   const conversations: ConversationRow[] = []
@@ -243,6 +247,16 @@ export function createFakeStore(options: { linkingMigrated: boolean } = { linkin
           updated_at: now,
         })
       } else {
+        // Mirrors the migration's method and manual_link_complete CHECK constraints.
+        const note = input.note?.trim() ?? ""
+        if (
+          !SQL_LINK_METHODS.includes(input.method ?? "") ||
+          note.length < 20 ||
+          note.length > 500 ||
+          !SQL_NOTE_PATTERN.test(input.note ?? "")
+        ) {
+          throw new Error("23514: support_conversations check constraint violated")
+        }
         Object.assign(conversation, {
           customer_user_id: input.userId,
           customer_link_source: "manual",

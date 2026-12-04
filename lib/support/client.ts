@@ -170,7 +170,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_customer: "That account can't be linked. Only active customer accounts can be linked.",
   invalid_link_method: "Choose how you verified the customer.",
   invalid_expected_customer: "Refresh the conversation and try again.",
-  link_note_required: "Explain how you verified the customer (at least 10 characters).",
+  link_note_required: "Describe the check you performed in a sentence (at least 20 characters and 3 different words).",
   link_note_too_long: "Keep the explanation under 500 characters.",
   customer_not_found: "This customer account no longer exists.",
 }

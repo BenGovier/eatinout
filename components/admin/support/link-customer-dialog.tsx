@@ -16,7 +16,7 @@ import {
   type CustomerCandidate,
   type CustomerPanelData,
 } from "@/lib/support/client"
-import { LINK_METHODS, LINK_NOTE_MAX, LINK_NOTE_MIN, type LinkMethod } from "@/lib/support/linking"
+import { LINK_METHODS, LINK_NOTE_MAX, LINK_NOTE_MIN, isMeaningfulNote, type LinkMethod } from "@/lib/support/linking"
 import { cn } from "@/lib/utils"
 
 interface Props {
@@ -63,7 +63,8 @@ export function LinkCustomerDialog({ open, onOpenChange, conversationId, expecte
   )
 
   const noteLength = note.trim().length
-  const canSubmit = Boolean(selected && method && noteLength >= LINK_NOTE_MIN && !saving)
+  const noteValid = isMeaningfulNote(note)
+  const canSubmit = Boolean(selected && method && noteValid && !saving)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -220,7 +221,11 @@ export function LinkCustomerDialog({ open, onOpenChange, conversationId, expecte
               className="text-sm leading-relaxed"
             />
             <span className="text-xs text-muted-foreground">
-              {noteLength < LINK_NOTE_MIN ? `At least ${LINK_NOTE_MIN} characters` : `${LINK_NOTE_MAX - note.length} characters left`}
+              {noteValid
+                ? `${LINK_NOTE_MAX - note.length} characters left`
+                : noteLength < LINK_NOTE_MIN
+                  ? `Describe the check you performed (at least ${LINK_NOTE_MIN} characters)`
+                  : "Describe the check you performed in a sentence"}
             </span>
           </div>
 

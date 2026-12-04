@@ -4,9 +4,9 @@ import { SupportError } from "@/lib/support/errors"
 import {
   LINK_METHODS,
   LINK_NOTE_MAX,
-  LINK_NOTE_MIN,
   isIdentityVerified,
   isLinkMethod,
+  isMeaningfulNote,
 } from "@/lib/support/linking"
 import type { SupportStore } from "@/lib/support/store"
 import type { ConversationRow, CustomerProfileRow, SupportUser } from "@/lib/support/types"
@@ -136,8 +136,8 @@ export async function searchCustomers(term: string | null, store: SupportStore) 
 
 function readNote(value: unknown) {
   const note = typeof value === "string" ? value.trim() : ""
-  if (note.length < LINK_NOTE_MIN) throw new SupportError(400, "link_note_required")
   if (note.length > LINK_NOTE_MAX) throw new SupportError(400, "link_note_too_long")
+  if (!isMeaningfulNote(note)) throw new SupportError(400, "link_note_required")
   return note
 }
 

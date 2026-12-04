@@ -7,13 +7,17 @@
 -- Prerequisite: 20261203120000_support_inbox.sql.
 
 begin;
+SET LOCAL lock_timeout = '5s';
 
 -- 1. Link metadata --------------------------------------------------------------------------------
 -- customer_link_source: how the link was made.
 --   auto_verified  sender passed DKIM/DMARC and the address exactly matched one customer account.
 --                  This proves which mail server sent the email, NOT who the person is.
 --   manual         an administrator linked it and recorded a verification method and explanation.
--- customer_link_method: the identity check the administrator performed (manual links only).
+-- customer_link_method: the identity check the administrator completed (manual links only). There is no
+--                  unverified option: an administrator may only link after confirming identity.
+-- A link is internal CRM context for administrators. It never changes who replies are sent to and never
+-- gives the email sender access to customer information.
 alter table public.support_conversations
   add column if not exists customer_link_source text,
   add column if not exists customer_link_method text,
@@ -32,10 +36,12 @@ alter table public.support_conversations
 alter table public.support_conversations
   add constraint support_conversations_customer_link_method_check
   check (customer_link_method is null or customer_link_method in (
-    'phone_verified', 'account_details_verified', 'other_verified', 'context_only'
+    'phone_verified', 'account_details_verified', 'other_verified'
   ));
 
--- A manual link must always say who made it, when, how identity was checked, and why.
+-- A manual link must always say who made it, when, how identity was checked, and why. The explanation
+-- must be 20-500 characters and contain at least three words of two or more letters (the app also
+-- requires three different words, which a CHECK constraint cannot express).
 alter table public.support_conversations
   drop constraint if exists support_conversations_manual_link_complete;
 alter table public.support_conversations
@@ -47,7 +53,9 @@ alter table public.support_conversations
       and customer_linked_by is not null
       and customer_linked_at is not null
       and customer_link_method is not null
-      and length(btrim(coalesce(customer_link_note, ''))) > 0
+      and customer_link_note is not null
+      and length(btrim(customer_link_note)) between 20 and 500
+      and customer_link_note ~ '([[:alpha:]]{2,}[^[:alpha:]]+){2}[[:alpha:]]{2,}'
     )
   );
 

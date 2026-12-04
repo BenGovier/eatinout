@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import jwt from "jsonwebtoken"
 import { NextRequest } from "next/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -12,9 +14,17 @@ import {
   unlinkCustomer,
 } from "@/lib/support/customers"
 import { SupportError } from "@/lib/support/errors"
-import { LINK_METHODS, type LinkMethod } from "@/lib/support/linking"
+import {
+  LINK_METHODS,
+  LINK_NOTE_MAX,
+  LINK_NOTE_MIN,
+  isIdentityVerified,
+  isLinkMethod,
+  isMeaningfulNote,
+  type LinkMethod,
+} from "@/lib/support/linking"
 import { setSupportStoreForTesting } from "@/lib/support/store"
-import { createFakeStore, makeUser } from "./fake-store"
+import { SQL_LINK_METHODS, SQL_NOTE_PATTERN, createFakeStore, makeUser } from "./fake-store"
 import { TEST_ENV } from "./helpers"
 
 vi.hoisted(() => {
@@ -200,6 +210,105 @@ describe("manual linking", () => {
     expect(panel.linkingAvailable).toBe(false)
     expect(panel.possibleMatches).toHaveLength(1)
     await expectError(linkCustomer(conversation.id, { userId: customer.id, expectedUserId: null, method: "x", note: NOTE }, admin, fake.store), 409, "customer_linking_unavailable")
+  })
+})
+
+describe("verified manual links only", () => {
+  const VERIFIED_METHODS = ["phone_verified", "account_details_verified", "other_verified"] as const
+
+  it("offers exactly the three verified methods", () => {
+    expect(Object.keys(LINK_METHODS).sort()).toEqual([...VERIFIED_METHODS].sort())
+    expect(isLinkMethod("context_only")).toBe(false)
+  })
+
+  it("rejects context_only without writing a link or an audit row", async () => {
+    const customer = addCustomer()
+    const conversation = await seed()
+    await expectError(
+      linkCustomer(conversation.id, { userId: customer.id, expectedUserId: null, method: "context_only", note: NOTE }, admin, fake.store),
+      400,
+      "invalid_link_method",
+    )
+    expect(fake.conversations[0].customer_user_id).toBeNull()
+    expect(fake.conversations[0].customer_link_source ?? null).toBeNull()
+    expect(fake.conversations[0].customer_link_method ?? null).toBeNull()
+    expect(fake.audit).toHaveLength(0)
+  })
+
+  it.each(VERIFIED_METHODS)("links with %s and marks identity as verified", async (method) => {
+    const customer = addCustomer()
+    const conversation = await seed()
+    const panel = await linkCustomer(conversation.id, { userId: customer.id, expectedUserId: null, method, note: NOTE }, admin, fake.store)
+    expect(panel.link).toMatchObject({ source: "manual", method })
+    expect(isIdentityVerified("manual", method)).toBe(true)
+    expect(fake.audit).toHaveLength(1)
+  })
+
+  it("treats auto links and unknown methods as not identity-verified", () => {
+    expect(isIdentityVerified("auto_verified", null)).toBe(false)
+    expect(isIdentityVerified("manual", "context_only")).toBe(false)
+    expect(isIdentityVerified("manual", null)).toBe(false)
+  })
+
+  it.each([
+    ["too short", "Called them."],
+    ["one repeated character", "aaaaaaaaaaaaaaaaaaaaaaaaa"],
+    ["digits only", "1234567890 1234567890 12"],
+    ["one word repeated", "verified verified verified verified"],
+    ["two words", "verified customerconfirmedit"],
+    ["whitespace padding", "   ok                       "],
+  ])("rejects a link note that is %s", async (_label, note) => {
+    const customer = addCustomer()
+    const conversation = await seed()
+    await expectError(
+      linkCustomer(conversation.id, { userId: customer.id, expectedUserId: null, method: METHOD, note }, admin, fake.store),
+      400,
+      "link_note_required",
+    )
+    expect(fake.audit).toHaveLength(0)
+  })
+
+  it("accepts a short but real explanation", () => {
+    expect(isMeaningfulNote("Confirmed mobile on call")).toBe(true)
+  })
+
+  it("does not change who replies go to or expose the customer to the sender", async () => {
+    const customer = addCustomer({ email: "account-holder@example.com" })
+    const conversation = await seed({ email: "sender@example.com" })
+    await linkCustomer(conversation.id, { userId: customer.id, expectedUserId: null, method: METHOD, note: NOTE }, admin, fake.store)
+    expect(fake.conversations[0].customer_email).toBe("sender@example.com")
+    expect(fake.messages).toHaveLength(0)
+  })
+})
+
+describe("migration agrees with server-side validation", () => {
+  const sql = readFileSync(
+    path.join(process.cwd(), "supabase/migrations/20261204120000_support_customer_linking.sql"),
+    "utf8",
+  )
+  const executable = sql
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("--"))
+    .join("\n")
+
+  it("sets a lock timeout immediately after BEGIN", () => {
+    expect(executable).toMatch(/^\s*begin;\nSET LOCAL lock_timeout = '5s';\n/)
+  })
+
+  it("allows exactly the app's verification methods", () => {
+    const match = executable.match(/customer_link_method in \(([^)]*)\)/)
+    const methods = match?.[1].match(/'([^']+)'/g)?.map((m) => m.slice(1, -1))
+    expect(methods?.sort()).toEqual(Object.keys(LINK_METHODS).sort())
+    expect(executable).not.toContain("context_only")
+  })
+
+  it("enforces the same note length and word rule", () => {
+    expect(executable).toContain(`between ${LINK_NOTE_MIN} and ${LINK_NOTE_MAX}`)
+    const sqlPattern = executable.match(/customer_link_note ~ '([^']+)'/)?.[1]
+    expect(sqlPattern).toBe("([[:alpha:]]{2,}[^[:alpha:]]+){2}[[:alpha:]]{2,}")
+    const asJs = new RegExp(sqlPattern!.replaceAll("[^[:alpha:]]", "\\P{L}").replaceAll("[[:alpha:]]", "\\p{L}"), "u")
+    expect(asJs.source).toBe(SQL_NOTE_PATTERN.source)
+    expect(SQL_LINK_METHODS).toEqual(Object.keys(LINK_METHODS))
   })
 })
 
