@@ -45,11 +45,22 @@ export function MessageCard({ message, onRecover, recovering = false, recoverDis
 
   return (
     <article
-      className={cn("flex flex-col gap-2 rounded-lg border p-3", outbound ? "bg-muted/50 md:ml-8" : "bg-card md:mr-8")}
+      className={cn(
+        "flex flex-col gap-2 rounded-lg border p-3 md:p-4",
+        outbound ? "border-primary/25 bg-primary/5 md:ml-16" : "bg-card shadow-sm md:mr-16",
+      )}
       aria-label={`${outbound ? "Reply" : "Message"} from ${sender}`}
     >
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-        <span className="font-medium">{sender}</span>
+        <span
+          className={cn(
+            "rounded px-1.5 py-0.5 text-xs font-medium",
+            outbound ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
+          )}
+        >
+          {outbound ? "Sent" : "Received"}
+        </span>
+        <span className="min-w-0 truncate font-medium">{sender}</span>
         <time dateTime={message.createdAt} className="text-xs text-muted-foreground">
           {formatDateTime(message.createdAt)}
         </time>

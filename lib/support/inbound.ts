@@ -156,6 +156,8 @@ async function ingestReceivedEmail(data: ReceivedEventData, deps: WebhookDeps): 
     throw new SupportError(503, "resend_content_pending")
   }
 
+  // An automatic link proves the mail server, not the person; the CRM panel shows it as
+  // "email authenticated", never as identity-verified.
   // Only a DKIM or DMARC pass proves the sender. "gray" or missing results are not proof of spoofing,
   // but they are not proof of identity either, so such mail is never linked to a customer account.
   const senderVerified = content.verification === "verified"
@@ -175,6 +177,7 @@ async function ingestReceivedEmail(data: ReceivedEventData, deps: WebhookDeps): 
       origin_resend_email_id: data.email_id,
       last_message_at: receivedAt,
       last_message_preview: "",
+      ...(linkedUser ? await autoLinkMetadata(store, receivedAt) : {}),
     })
     conversation = result.conversation
   } else if (senderVerified && !automated && !conversation.customer_user_id) {
@@ -183,6 +186,7 @@ async function ingestReceivedEmail(data: ReceivedEventData, deps: WebhookDeps): 
       conversation = await store.updateConversation(conversation.id, {
         customer_user_id: linkedUser.id,
         sender_verified: true,
+        ...(await autoLinkMetadata(store, receivedAt)),
       })
     }
   }
@@ -259,4 +263,10 @@ function validIso(value: string | null | undefined): string | null {
   if (!value) return null
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? null : date.toISOString()
+}
+
+/** Link metadata columns only exist after the customer-linking migration; before that, link as before. */
+async function autoLinkMetadata(store: SupportStore, linkedAt: string) {
+  if (!(await store.hasCustomerLinking())) return {}
+  return { customer_link_source: "auto_verified" as const, customer_linked_at: linkedAt }
 }

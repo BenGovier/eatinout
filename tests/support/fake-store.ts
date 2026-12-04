@@ -1,16 +1,26 @@
 import { randomUUID } from "node:crypto"
 import type { SupportStore, WebhookClaim } from "@/lib/support/store"
-import type { AttachmentRow, AuditRow, ConversationRow, MessageRow, SupportUser } from "@/lib/support/types"
+import type {
+  AttachmentRow,
+  AuditRow,
+  ConversationRow,
+  CustomerProfileRow,
+  MessageRow,
+  RedemptionRow,
+  SupportUser,
+} from "@/lib/support/types"
 
 type EventStatus = "processing" | "processed" | "ignored" | "failed"
 
 /** In-memory SupportStore with the same uniqueness guarantees as the SQL migration. */
-export function createFakeStore() {
+export function createFakeStore(options: { linkingMigrated: boolean } = { linkingMigrated: true }) {
   const conversations: ConversationRow[] = []
   const messages: MessageRow[] = []
   const attachments: AttachmentRow[] = []
   const audit: AuditRow[] = []
   const users: SupportUser[] = []
+  const profiles = new Map<string, Partial<CustomerProfileRow>>()
+  const redemptions: Array<RedemptionRow & { user_id: string }> = []
   const events = new Map<string, EventStatus>()
   let clock = Date.now()
   const tick = () => new Date((clock = Math.max(clock + 1, Date.now()))).toISOString()
@@ -167,6 +177,92 @@ export function createFakeStore() {
     async listAdmins() {
       return users.filter((u) => u.role === "admin" && !u.is_deleted)
     },
+
+    async hasCustomerLinking() {
+      return options.linkingMigrated
+    },
+    async getCustomerProfile(id) {
+      const user = users.find((u) => u.id === id)
+      if (!user) return null
+      return {
+        mobile: null,
+        zip_code: null,
+        email_verified_at: null,
+        trial_start: null,
+        trial_end: null,
+        current_period_end: null,
+        cancel_at_period_end: null,
+        ...user,
+        ...profiles.get(id),
+      }
+    },
+    async findUsersByExactEmail(email, limit) {
+      return users.filter((u) => u.email?.toLowerCase() === email.toLowerCase() && !u.is_deleted).slice(0, limit)
+    },
+    async searchUsers(term, limit) {
+      const needle = term.trim().toLowerCase()
+      return users
+        .filter((u) => !u.is_deleted)
+        .filter((u) => {
+          const mobile = profiles.get(u.id)?.mobile ?? ""
+          const fullName = `${u.first_name ?? ""} ${u.last_name ?? ""}`.toLowerCase()
+          return [u.email ?? "", u.first_name ?? "", u.last_name ?? "", mobile, fullName].some((v) => v.toLowerCase().includes(needle))
+        })
+        .slice(0, limit)
+    },
+    async getRedemptions(userId, limit) {
+      const mine = redemptions.filter((r) => r.user_id === userId)
+      return { total: mine.length, recent: mine.slice(0, limit).map(({ user_id: _userId, ...row }) => row) }
+    },
+    async listConversationsForCustomer(userId, limit) {
+      return conversations
+        .filter((c) => c.customer_user_id === userId)
+        .sort((a, b) => b.last_message_at.localeCompare(a.last_message_at))
+        .slice(0, limit)
+    },
+    async listUnlinkedConversationsByEmail(email, limit) {
+      return conversations
+        .filter((c) => c.customer_user_id === null && c.customer_email.toLowerCase() === email.toLowerCase())
+        .sort((a, b) => b.last_message_at.localeCompare(a.last_message_at))
+        .slice(0, limit)
+    },
+    // Mirrors public.support_set_customer_link: compare-and-set plus its audit row, all or nothing.
+    async setCustomerLink(input) {
+      const conversation = conversations.find((c) => c.id === input.conversationId)
+      if (!conversation) return "not_found"
+      if (conversation.customer_user_id !== input.expectedUserId) return "conflict"
+      const now = tick()
+      if (input.userId === null) {
+        Object.assign(conversation, {
+          customer_user_id: null,
+          customer_link_source: null,
+          customer_link_method: null,
+          customer_link_note: null,
+          customer_linked_by: null,
+          customer_linked_at: null,
+          updated_at: now,
+        })
+      } else {
+        Object.assign(conversation, {
+          customer_user_id: input.userId,
+          customer_link_source: "manual",
+          customer_link_method: input.method,
+          customer_link_note: input.note,
+          customer_linked_by: input.adminId,
+          customer_linked_at: now,
+          updated_at: now,
+        })
+      }
+      audit.push({
+        id: audit.length + 1,
+        conversation_id: input.conversationId,
+        actor_admin_id: input.adminId,
+        action: input.userId === null ? "customer_unlinked" : "customer_linked",
+        details: input.details,
+        created_at: now,
+      } as AuditRow)
+      return "ok"
+    },
   }
 
   // A database hands out copies; sharing references here would hide bugs that compare before/after rows.
@@ -177,7 +273,7 @@ export function createFakeStore() {
     },
   })
 
-  return { store: isolated, conversations, messages, attachments, audit, users, events }
+  return { store: isolated, conversations, messages, attachments, audit, users, events, profiles, redemptions, options }
 }
 
 export function makeUser(overrides: Partial<SupportUser> = {}): SupportUser {

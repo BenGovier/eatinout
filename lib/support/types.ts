@@ -13,7 +13,16 @@ export type DeliveryStatus =
   | "complained"
   | "failed"
 
-export type AuditAction = "reply_sent" | "reply_failed" | "status_changed" | "assigned" | "unassigned"
+export type AuditAction =
+  | "reply_sent"
+  | "reply_failed"
+  | "status_changed"
+  | "assigned"
+  | "unassigned"
+  | "customer_linked"
+  | "customer_unlinked"
+
+export type CustomerLinkSource = "auto_verified" | "manual"
 
 export interface ConversationRow {
   id: string
@@ -31,6 +40,12 @@ export interface ConversationRow {
   origin_resend_email_id: string | null
   created_at: string
   updated_at: string
+  // Added by 20261204120000_support_customer_linking.sql; absent until that migration has run.
+  customer_link_source?: CustomerLinkSource | null
+  customer_link_method?: string | null
+  customer_link_note?: string | null
+  customer_linked_by?: string | null
+  customer_linked_at?: string | null
 }
 
 export interface MessageRow {
@@ -99,6 +114,41 @@ export interface SupportUser {
   created_at: string | null
 }
 
+/** The wider read of public.users shown in the CRM panel. */
+export interface CustomerProfileRow extends SupportUser {
+  mobile: string | null
+  zip_code: string | null
+  email_verified_at: string | null
+  trial_start: string | null
+  trial_end: string | null
+  current_period_end: string | null
+  cancel_at_period_end: boolean | null
+}
+
+/** A wallets row with redeem_status = true, which is what counts as an actual redemption. */
+export interface RedemptionRow {
+  id: string
+  offer_id: string | null
+  restaurant_id: string | null
+  created_at: string | null
+  updated_at: string | null
+  offer_title: string | null
+  restaurant_name: string | null
+}
+
+export interface SetCustomerLinkInput {
+  conversationId: string
+  expectedUserId: string | null
+  /** null unlinks. */
+  userId: string | null
+  method: string | null
+  note: string | null
+  adminId: string
+  details: Record<string, unknown>
+}
+
+export type SetCustomerLinkResult = "ok" | "conflict" | "not_found"
+
 export type NewConversation = Pick<
   ConversationRow,
   | "reference_code"
@@ -110,7 +160,8 @@ export type NewConversation = Pick<
   | "origin_resend_email_id"
   | "last_message_at"
   | "last_message_preview"
->
+> &
+  Pick<ConversationRow, "customer_link_source" | "customer_linked_at">
 
 export type NewMessage = Omit<MessageRow, "id" | "created_at" | "updated_at" | "read_at"> & {
   created_at?: string

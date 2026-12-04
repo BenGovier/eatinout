@@ -6,10 +6,14 @@ import type {
   AuditRow,
   ConversationListFilter,
   ConversationRow,
+  CustomerProfileRow,
   MessageRow,
   NewAttachment,
   NewConversation,
   NewMessage,
+  RedemptionRow,
+  SetCustomerLinkInput,
+  SetCustomerLinkResult,
   SupportUser,
 } from "@/lib/support/types"
 
@@ -47,11 +51,25 @@ export interface SupportStore {
 
   getUser(id: string): Promise<SupportUser | null>
   getUsers(ids: string[]): Promise<SupportUser[]>
+  /** The single non-deleted customer (role "user") whose email exactly matches, or null when none or ambiguous. */
   findUserByEmail(email: string): Promise<SupportUser | null>
   listAdmins(): Promise<SupportUser[]>
+
+  /** True once 20261204120000_support_customer_linking.sql has run. */
+  hasCustomerLinking(): Promise<boolean>
+  getCustomerProfile(id: string): Promise<CustomerProfileRow | null>
+  /** Non-deleted accounts whose email matches exactly (case-insensitive). Never links anything. */
+  findUsersByExactEmail(email: string, limit: number): Promise<SupportUser[]>
+  searchUsers(term: string, limit: number): Promise<SupportUser[]>
+  getRedemptions(userId: string, limit: number): Promise<{ total: number; recent: RedemptionRow[] }>
+  listConversationsForCustomer(userId: string, limit: number): Promise<ConversationRow[]>
+  listUnlinkedConversationsByEmail(email: string, limit: number): Promise<ConversationRow[]>
+  setCustomerLink(input: SetCustomerLinkInput): Promise<SetCustomerLinkResult>
 }
 
 const USER_COLUMNS = "id, email, first_name, last_name, role, is_deleted, subscription_status, is_trialing, created_at"
+const PROFILE_COLUMNS = `${USER_COLUMNS}, mobile, zip_code, email_verified_at, trial_start, trial_end, current_period_end, cancel_at_period_end`
+const MISSING_COLUMN_CODES = new Set(["42703", "PGRST204"])
 // Undefined table/function or a stale PostgREST schema cache: the migration has not been run.
 const NOT_READY_CODES = new Set(["42P01", "42883", "PGRST202", "PGRST205"])
 const UNIQUE_VIOLATION = "23505"
@@ -319,7 +337,8 @@ export function createSupabaseSupportStore(getClient: () => Promise<SupabaseClie
         "find_user_by_email",
       )) as SupportUser[] | null
       // Two accounts sharing an address are ambiguous, so neither is linked automatically.
-      return rows && rows.length === 1 && !rows[0].is_deleted ? rows[0] : null
+      // Staff and restaurant accounts are never auto-linked: only customer accounts carry membership data.
+      return rows && rows.length === 1 && !rows[0].is_deleted && rows[0].role === "user" ? rows[0] : null
     },
 
     async listAdmins() {
@@ -329,8 +348,138 @@ export function createSupabaseSupportStore(getClient: () => Promise<SupabaseClie
       )) as SupportUser[] | null
       return (rows ?? []).filter((user) => !user.is_deleted)
     },
+
+    async hasCustomerLinking() {
+      if (linkingReady) return true
+      const { error } = await (await db()).from("support_conversations").select("customer_link_source").limit(1)
+      if (!error) {
+        linkingReady = true
+        return true
+      }
+      if (MISSING_COLUMN_CODES.has(error.code)) return false
+      fail(error, "check_customer_linking")
+    },
+
+    async getCustomerProfile(id) {
+      return single(
+        (await db()).from("users").select(PROFILE_COLUMNS).eq("id", id).maybeSingle(),
+        "get_customer_profile",
+      ) as Promise<CustomerProfileRow | null>
+    },
+
+    async findUsersByExactEmail(email, limit) {
+      const rows = (await single(
+        (await db()).from("users").select(USER_COLUMNS).ilike("email", escapeLike(email)).limit(limit + 5),
+        "find_users_by_exact_email",
+      )) as SupportUser[] | null
+      return (rows ?? []).filter((user) => !user.is_deleted).slice(0, limit)
+    },
+
+    async searchUsers(term, limit) {
+      const safe = escapeLike(term.replace(/[,()]/g, " ").trim())
+      const pattern = `%${safe}%`
+      const [first, ...rest] = term.trim().split(/\s+/)
+      const filters = [`email.ilike.${pattern}`, `first_name.ilike.${pattern}`, `last_name.ilike.${pattern}`, `mobile.ilike.${pattern}`]
+      // "Jamie Smith" should find first_name Jamie + last_name Smith.
+      if (rest.length > 0) {
+        const firstPattern = `%${escapeLike(first.replace(/[,()]/g, ""))}%`
+        const lastPattern = `%${escapeLike(rest.join(" ").replace(/[,()]/g, ""))}%`
+        filters.push(`and(first_name.ilike.${firstPattern},last_name.ilike.${lastPattern})`)
+      }
+      const rows = (await single(
+        (await db())
+          .from("users")
+          .select(USER_COLUMNS)
+          .or(filters.join(","))
+          .eq("is_deleted", false)
+          .order("created_at", { ascending: false })
+          .limit(limit),
+        "search_users",
+      )) as SupportUser[] | null
+      return rows ?? []
+    },
+
+    async getRedemptions(userId, limit) {
+      const client = await db()
+      // redeem_status = true is the actual redemption; offer_status is "redeemed" for claimed codes too.
+      const [{ count, error: countError }, recentResult] = await Promise.all([
+        client.from("wallets").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("redeem_status", true),
+        client
+          .from("wallets")
+          .select("id, offer_id, restaurant_id, created_at, updated_at")
+          .eq("user_id", userId)
+          .eq("redeem_status", true)
+          .order("updated_at", { ascending: false, nullsFirst: false })
+          .limit(limit),
+      ])
+      if (countError) fail(countError, "count_redemptions")
+      if (recentResult.error) fail(recentResult.error, "list_redemptions")
+      const wallets = (recentResult.data ?? []) as Array<Omit<RedemptionRow, "offer_title" | "restaurant_name">>
+      const offerIds = Array.from(new Set(wallets.map((w) => w.offer_id).filter((id): id is string => Boolean(id))))
+      const restaurantIds = Array.from(new Set(wallets.map((w) => w.restaurant_id).filter((id): id is string => Boolean(id))))
+      const [offers, restaurants] = await Promise.all([
+        offerIds.length ? single(client.from("offers").select("id, title").in("id", offerIds), "redemption_offers") : [],
+        restaurantIds.length
+          ? single(client.from("restaurants").select("id, name").in("id", restaurantIds), "redemption_restaurants")
+          : [],
+      ])
+      const offerTitles = new Map(((offers ?? []) as Array<{ id: string; title: string | null }>).map((o) => [o.id, o.title]))
+      const restaurantNames = new Map(
+        ((restaurants ?? []) as Array<{ id: string; name: string | null }>).map((r) => [r.id, r.name]),
+      )
+      return {
+        total: count ?? 0,
+        recent: wallets.map((wallet) => ({
+          ...wallet,
+          offer_title: (wallet.offer_id && offerTitles.get(wallet.offer_id)) || null,
+          restaurant_name: (wallet.restaurant_id && restaurantNames.get(wallet.restaurant_id)) || null,
+        })),
+      }
+    },
+
+    async listConversationsForCustomer(userId, limit) {
+      return ((await single(
+        (await db())
+          .from("support_conversations")
+          .select("*")
+          .eq("customer_user_id", userId)
+          .order("last_message_at", { ascending: false })
+          .limit(limit),
+        "list_customer_conversations",
+      )) ?? []) as ConversationRow[]
+    },
+
+    async listUnlinkedConversationsByEmail(email, limit) {
+      return ((await single(
+        (await db())
+          .from("support_conversations")
+          .select("*")
+          .eq("customer_email", email.trim().toLowerCase())
+          .is("customer_user_id", null)
+          .order("last_message_at", { ascending: false })
+          .limit(limit),
+        "list_unlinked_conversations",
+      )) ?? []) as ConversationRow[]
+    },
+
+    async setCustomerLink(input) {
+      const result = await single(
+        (await db()).rpc("support_set_customer_link", {
+          p_conversation_id: input.conversationId,
+          p_expected_user_id: input.expectedUserId,
+          p_user_id: input.userId,
+          p_method: input.method,
+          p_note: input.note,
+          p_admin_id: input.adminId,
+          p_details: input.details,
+        }),
+        "set_customer_link",
+      )
+      return result as SetCustomerLinkResult
+    },
   }
 
+  let linkingReady = false
   return store
 }
 

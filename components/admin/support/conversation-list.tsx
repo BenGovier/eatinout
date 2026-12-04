@@ -97,7 +97,7 @@ export function ConversationList({ selectedId, onSelect, onChanged }: Props) {
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {isLoading ? (
           <div className="flex justify-center p-6">
             <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-label="Loading conversations" />
@@ -112,30 +112,49 @@ export function ConversationList({ selectedId, onSelect, onChanged }: Props) {
           <ul>
             {conversations.map((conversation) => {
               const unread = conversation.unreadCount > 0
+              const selected = conversation.id === selectedId
+              const subject = conversation.subject.trim()
+              const preview = conversation.lastMessagePreview.trim()
               return (
                 <li key={conversation.id}>
                   <button
                     type="button"
                     onClick={() => onSelect(conversation.id)}
-                    aria-current={conversation.id === selectedId ? "true" : undefined}
+                    aria-current={selected ? "true" : undefined}
                     className={cn(
-                      "flex w-full flex-col gap-1 border-b px-3 py-3 text-left transition-colors hover:bg-muted/60",
-                      conversation.id === selectedId && "bg-muted",
+                      "flex w-full gap-2.5 border-b px-3 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      selected && "bg-accent hover:bg-accent",
                     )}
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", unread ? "bg-primary" : "bg-transparent")}
+                      aria-hidden
+                    />
+                    <span className="flex min-w-0 flex-1 flex-col gap-1">
+                    <span className="flex items-center justify-between gap-2">
                       <span className={cn("truncate text-sm", unread ? "font-semibold" : "font-medium")}>
                         {conversation.customerName || conversation.customerEmail}
                       </span>
-                      <time dateTime={conversation.lastMessageAt} className="shrink-0 text-xs text-muted-foreground">
+                      <time
+                        dateTime={conversation.lastMessageAt}
+                        className={cn("shrink-0 text-xs", unread ? "font-medium text-primary" : "text-muted-foreground")}
+                      >
                         {formatRelative(conversation.lastMessageAt)}
                       </time>
-                    </div>
-                    <span className={cn("truncate text-sm", unread ? "font-medium text-foreground" : "text-muted-foreground")}>
-                      {conversation.subject}
                     </span>
-                    <span className="line-clamp-1 text-xs text-muted-foreground">{conversation.lastMessagePreview}</span>
-                    <div className="flex items-center gap-2 pt-0.5">
+                    <span
+                      className={cn(
+                        "truncate text-sm",
+                        unread ? "font-medium text-foreground" : "text-muted-foreground",
+                        !subject && "italic",
+                      )}
+                    >
+                      {subject || "(no subject)"}
+                    </span>
+                    <span className={cn("line-clamp-1 text-xs text-muted-foreground", !preview && "italic")}>
+                      {preview || "No message text"}
+                    </span>
+                    <span className="flex items-center gap-2 pt-0.5">
                       <StatusBadge status={conversation.status} />
                       {unread && (
                         <span className="rounded-full bg-primary px-1.5 text-xs font-semibold text-primary-foreground">
@@ -146,7 +165,8 @@ export function ConversationList({ selectedId, onSelect, onChanged }: Props) {
                       <span className="ml-auto truncate text-xs text-muted-foreground">
                         {conversation.assignedAdmin?.name ?? "Unassigned"}
                       </span>
-                    </div>
+                    </span>
+                    </span>
                   </button>
                 </li>
               )

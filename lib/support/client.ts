@@ -67,6 +67,66 @@ export interface ConversationDetail {
   }>
 }
 
+export interface CustomerCandidate {
+  id: string
+  name: string
+  email: string | null
+  role: string | null
+  subscriptionStatus: string | null
+  isTrialing: boolean
+  memberSince: string | null
+}
+
+export interface CustomerProfile extends CustomerCandidate {
+  firstName: string | null
+  lastName: string | null
+  mobile: string | null
+  postcode: string | null
+  emailVerified: boolean
+  trialStart: string | null
+  trialEnd: string | null
+  currentPeriodEnd: string | null
+  cancelAtPeriodEnd: boolean
+}
+
+export interface CustomerHistoryItem {
+  id: string
+  referenceCode: string
+  subject: string
+  status: ConversationStatus
+  lastMessageAt: string
+  unreadCount: number
+}
+
+export interface CustomerLinkInfo {
+  source: "auto_verified" | "manual"
+  method: string | null
+  methodLabel: string | null
+  note: string | null
+  linkedAt: string | null
+  linkedBy: { id: string; name: string } | null
+  identityVerified: boolean
+}
+
+export interface CustomerPanelData {
+  linkingAvailable: boolean
+  state: "linked" | "unlinked" | "linked_account_deleted"
+  customer: CustomerProfile | null
+  link: CustomerLinkInfo | null
+  redemptions: {
+    total: number
+    recent: Array<{
+      id: string
+      offer_title: string | null
+      restaurant_name: string | null
+      created_at: string | null
+      updated_at: string | null
+    }>
+  } | null
+  history: CustomerHistoryItem[]
+  possibleMatches: Array<CustomerCandidate & { reason: "email_match" | "duplicate_email" }>
+}
+
 export type SupportSummary =
   | { configured: false; missing: string[] }
   | { configured: true; unreadConversations: number; inboundAddress: string; adminId: string }
@@ -104,6 +164,15 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_recipient: "This conversation has no valid customer address to reply to.",
   invalid_assignee: "That team member can no longer be assigned.",
   not_found: "This conversation no longer exists.",
+  customer_linking_unavailable: "Customer linking is not available until the support CRM migration has been applied.",
+  link_conflict: "Someone else changed this conversation's customer link. The panel has been refreshed — check it and try again.",
+  already_linked: "This conversation is already linked to that customer.",
+  invalid_customer: "That account can't be linked. Only active customer accounts can be linked.",
+  invalid_link_method: "Choose how you verified the customer.",
+  invalid_expected_customer: "Refresh the conversation and try again.",
+  link_note_required: "Explain how you verified the customer (at least 10 characters).",
+  link_note_too_long: "Keep the explanation under 500 characters.",
+  customer_not_found: "This customer account no longer exists.",
 }
 
 export function describeError(error: unknown): string {

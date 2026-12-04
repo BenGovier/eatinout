@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge"
 import { toast } from "@/components/ui/use-toast"
 import { ArrowLeft, Mail, Calendar, CreditCard, UserCog, Trash2 } from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
+import { CustomerSupportConversations } from "@/components/admin/support/customer-support-conversations"
 
 const demoUsers = {
   "1": {
@@ -370,6 +371,7 @@ export default function UserDetailPage() {
               </div>
             </CardContent>
           </Card>
+          <CustomerSupportConversations userId={String(user._id)} />
         </div>
 
         <div>
