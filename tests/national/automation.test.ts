@@ -8,8 +8,19 @@ vi.mock("@/lib/auth-admin", () => ({ verifyAdminToken: async () => auth.result }
 import { normaliseSourceUrl } from "@/lib/national/automation/source-url"
 import { planSourceChange, sourceHealth, validateNewSource, type OfferSource } from "@/lib/national/automation/sources"
 import { DEFAULT_SETTINGS, SWITCH_KEYS, LIMIT_KEYS, validateSettingsUpdate, summariseUsage } from "@/lib/national/automation/settings"
-import { ManualOfferProtectedError, assertAutomationMayModifyOffer, canAutomationModifyOffer } from "@/lib/national/automation/manual-protection"
-import { reserveApiBudget, startScanRun } from "@/lib/national/automation/jobs"
+import {
+  ManualOfferProtectedError,
+  assertAutomationMayModifyOffer,
+  canAutomationModifyOffer,
+  updateAutomationOffer,
+} from "@/lib/national/automation/manual-protection"
+import {
+  authorizeApiDispatch,
+  automationMasterSwitchOn,
+  leaseDueSources,
+  reserveApiBudget,
+  startScanRun,
+} from "@/lib/national/automation/jobs"
 import { AFFILIATE_NETWORKS, isAffiliateNetwork } from "@/lib/national/affiliate-networks"
 import {
   handleCreateSource,
@@ -377,7 +388,62 @@ describe("manual offer protection", () => {
   })
 })
 
+describe("automation-only offer updates", () => {
+  function offerUpdateDb(matchedRows: { id: string }[]) {
+    const filters: [string, unknown][] = []
+    const update = vi.fn()
+    const chain = {
+      update: (changes: unknown) => {
+        update(changes)
+        return chain
+      },
+      eq: (column: string, value: unknown) => {
+        filters.push([column, value])
+        return chain
+      },
+      select: async () => ({ data: matchedRows, error: null }),
+    }
+    const from = vi.fn(() => chain)
+    return { db: { from } as unknown as SupabaseClient, filters, update, from }
+  }
+
+  it("constrains every automated update to origin = automation in the same statement", async () => {
+    const { db, filters, from } = offerUpdateDb([{ id: "offer-1" }])
+    await updateAutomationOffer(db, "offer-1", { last_verified_at: "2026-12-07T00:00:00Z" })
+    expect(from).toHaveBeenCalledWith("national_offers")
+    expect(filters).toEqual([["id", "offer-1"], ["origin", "automation"]])
+  })
+
+  it.each([
+    ["edit", { title: "Changed by automation" }],
+    ["pause", { publication_status: "paused" }],
+    ["unpublish", { publication_status: "draft" }],
+  ])("refuses to %s a manual offer (no automation row matched)", async (_label, changes) => {
+    const { db } = offerUpdateDb([])
+    await expect(updateAutomationOffer(db, "manual-offer", changes)).rejects.toThrow(ManualOfferProtectedError)
+  })
+
+  it.each(["origin", "brand_id", "source_id", "offer_key", "id"])("never lets automation rewrite %s", async (field) => {
+    const { db, update } = offerUpdateDb([{ id: "offer-1" }])
+    await expect(updateAutomationOffer(db, "offer-1", { [field]: "x" })).rejects.toThrow(/cannot change/)
+    expect(update).not.toHaveBeenCalled()
+  })
+})
+
 describe("budget and concurrency foundations", () => {
+  const firecrawl = {
+    provider: "firecrawl" as const,
+    idempotencyKey: "run-1:source-1:scrape",
+    scanRunId: "run-1",
+    sourceId: SOURCE_ID,
+    estimatedCostPence: 5,
+    estimatedCredits: 1,
+  }
+
+  beforeEach(() => {
+    vi.stubEnv("NATIONAL_AUTOMATION_ENABLED", "true")
+  })
+
   it("passes a single-run lease request to the database and reports its result", async () => {
     const { db, rpc } = fakeDb(() => ({ data: null, error: null }))
     rpc.mockResolvedValueOnce({ data: [{ result: "already_running", scan_run_id: null }], error: null })
@@ -386,24 +452,66 @@ describe("budget and concurrency foundations", () => {
     expect(rpc).toHaveBeenCalledWith("national_start_scan_run", expect.objectContaining({ p_trigger: "manual", p_lease_owner: "worker-1" }))
   })
 
+  it.each([undefined, "", "false", "1", "TRUE"])("environment master switch %s blocks runs, leases, reservations and dispatch", async (value) => {
+    vi.stubEnv("NATIONAL_AUTOMATION_ENABLED", value as string)
+    const { db, rpc } = fakeDb(() => ({ data: null, error: null }))
+    expect(automationMasterSwitchOn()).toBe(false)
+    expect((await startScanRun(db, "manual", "admin-1", "worker-1")).result).toBe("disabled")
+    expect(await leaseDueSources(db, "run-1", "worker-1", 5)).toEqual([])
+    expect((await reserveApiBudget(db, firecrawl)).allowed).toBe(false)
+    expect((await authorizeApiDispatch(db, "usage-1", "worker-1")).allowed).toBe(false)
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
   it.each([
     ["reserved", true],
-    ["already_reserved", true],
+    ["already_reserved", false],
     ["budget_exceeded", false],
+    ["input_token_limit", false],
+    ["output_token_limit", false],
     ["monthly_token_limit", false],
     ["not_configured", false],
   ])("treats a %s reservation as allowed=%s", async (outcome, allowed) => {
     const { db, rpc } = fakeDb(() => ({ data: null, error: null }))
-    rpc.mockResolvedValueOnce({ data: [{ result: outcome, usage_id: allowed ? "usage-1" : null }], error: null })
-    const result = await reserveApiBudget(db, { provider: "firecrawl", idempotencyKey: "run-1:source-1", estimatedCostPence: 5, estimatedUnits: 1 })
+    rpc.mockResolvedValueOnce({ data: [{ result: outcome, usage_id: "usage-1" }], error: null })
+    const result = await reserveApiBudget(db, firecrawl)
     expect(result.allowed).toBe(allowed)
+  })
+
+  it("reserves OpenAI input and output tokens separately, using the request's max output tokens", async () => {
+    const { db, rpc } = fakeDb(() => ({ data: null, error: null }))
+    rpc.mockResolvedValueOnce({ data: [{ result: "reserved", usage_id: "usage-1" }], error: null })
+    await reserveApiBudget(db, {
+      provider: "openai",
+      idempotencyKey: "run-1:source-1:extract",
+      scanRunId: "run-1",
+      sourceId: SOURCE_ID,
+      estimatedCostPence: 3,
+      estimatedInputTokens: 9000,
+      maxOutputTokens: 1500,
+    })
+    expect(rpc).toHaveBeenCalledWith(
+      "national_reserve_api_budget",
+      expect.objectContaining({ p_estimated_input_tokens: 9000, p_estimated_output_tokens: 1500, p_estimated_units: 10500 }),
+    )
+  })
+
+  it.each([
+    ["authorized", true],
+    ["already_dispatched", false],
+    ["scanning_disabled", false],
+    ["ai_disabled", false],
+    ["lease_lost", false],
+    ["source_not_eligible", false],
+  ])("dispatch result %s allows the request=%s", async (outcome, allowed) => {
+    const { db, rpc } = fakeDb(() => ({ data: null, error: null }))
+    rpc.mockResolvedValueOnce({ data: outcome, error: null })
+    expect((await authorizeApiDispatch(db, "usage-1", "worker-1")).allowed).toBe(allowed)
   })
 
   it("fails closed when the reservation call errors", async () => {
     const { db, rpc } = fakeDb(() => ({ data: null, error: null }))
     rpc.mockResolvedValueOnce({ data: null, error: { message: "boom" } })
-    await expect(
-      reserveApiBudget(db, { provider: "openai", idempotencyKey: "k", estimatedCostPence: 1, estimatedUnits: 1 }),
-    ).rejects.toThrow()
+    await expect(reserveApiBudget(db, firecrawl)).rejects.toThrow()
   })
 })
