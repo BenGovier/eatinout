@@ -52,8 +52,8 @@ export function SupportInbox() {
   const unread = summary.data.unreadConversations
 
   return (
-    // Bleeds over the admin layout's padding so the inbox uses the whole workspace below the top bar.
-    <div className="-m-6 flex h-[calc(100dvh-4rem)] min-h-[30rem] overflow-hidden bg-background">
+    // Bleeds over the admin shell's responsive gutter so the inbox uses the whole workspace below the top bar.
+    <div className="m-[calc(var(--admin-gutter)*-1)] flex h-[calc(100dvh-var(--admin-topbar-height))] min-h-[30rem] overflow-hidden bg-background">
       <section
         aria-label="Conversations"
         className={cn(
