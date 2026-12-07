@@ -11,8 +11,7 @@ const NO_STORE_HEADERS = {
   "Cache-Control": "private, no-store, max-age=0",
 }
 
-const AFFILIATE_NETWORKS = ["CJ", "Impact", "Direct", "Other"] as const
-type AffiliateNetwork = (typeof AFFILIATE_NETWORKS)[number]
+import { AFFILIATE_NETWORKS, type AffiliateNetwork } from "@/lib/national/affiliate-networks"
 
 const BRAND_STATUSES = ["draft", "active", "paused", "archived"] as const
 type BrandStatus = (typeof BRAND_STATUSES)[number]

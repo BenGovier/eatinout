@@ -15,8 +15,7 @@ function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: NO_STORE_HEADERS })
 }
 
-const AFFILIATE_NETWORKS = ["CJ", "Impact", "Direct", "Other"] as const
-type AffiliateNetwork = (typeof AFFILIATE_NETWORKS)[number]
+import { AFFILIATE_NETWORKS, type AffiliateNetwork } from "@/lib/national/affiliate-networks"
 
 const MAX_NAME_LENGTH = 120
 const MAX_DESCRIPTION_LENGTH = 2000

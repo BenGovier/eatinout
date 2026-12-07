@@ -2,11 +2,13 @@ import {
   Building2,
   ChartLine,
   GalleryHorizontalEnd,
+  Globe,
   Inbox,
   LayoutDashboard,
   MapPin,
   ReceiptText,
   Shapes,
+  SlidersHorizontal,
   Store,
   Tag,
   Ticket,
@@ -61,6 +63,8 @@ export const adminNavGroups: AdminNavGroup[] = [
     items: [
       { title: "Brands", href: "/admin/national/brands", icon: Building2 },
       { title: "Performance", href: "/admin/national/performance", icon: ChartLine },
+      { title: "Sources", href: "/admin/national/sources", icon: Globe },
+      { title: "Automation", href: "/admin/national/automation", icon: SlidersHorizontal },
     ],
   },
   {

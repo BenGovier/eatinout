@@ -107,7 +107,7 @@ function EmptyState() {
   )
 }
 
-const AFFILIATE_NETWORKS = ["CJ", "Impact", "Direct", "Other"] as const
+import { AFFILIATE_NETWORKS } from "@/lib/national/affiliate-networks"
 const NO_NETWORK = "none"
 
 type BrandFormValues = {

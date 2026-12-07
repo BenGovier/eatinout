@@ -1,0 +1,573 @@
+"use client"
+
+import { useState, type FormEvent } from "react"
+import Link from "next/link"
+import useSWR from "swr"
+import { AlertCircle, Loader2, Pause, Play, Plus, ShieldCheck } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Card, CardContent } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Textarea } from "@/components/ui/textarea"
+import { PageHeader } from "@/components/admin/patterns/page-header"
+import { SCAN_FREQUENCIES_HOURS, type OfferSource, type SourceHealth } from "@/lib/national/automation/sources"
+
+type SourceRow = OfferSource & {
+  health: SourceHealth
+  brand: { id: string; name: string; slug: string; status: string } | null
+}
+type Brand = { id: string; name: string; status: string }
+
+class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly code?: string, readonly errors?: Record<string, string>) {
+    super(message)
+  }
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, { credentials: "include", cache: "no-store", ...init })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok || body.success === false) {
+    throw new ApiError(body.message ?? "Request failed", res.status, body.code, body.errors)
+  }
+  return body as T
+}
+
+const fetcher = <T,>(url: string) => request<T>(url)
+
+const HEALTH_LABEL: Record<SourceHealth, string> = {
+  pending: "Awaiting verification",
+  paused: "Paused",
+  not_scanned: "Not scanned yet",
+  healthy: "Healthy",
+  degraded: "Recent failures",
+  failing: "Failing",
+}
+
+const HEALTH_VARIANT: Record<SourceHealth, "default" | "secondary" | "destructive" | "outline"> = {
+  pending: "outline",
+  paused: "secondary",
+  not_scanned: "secondary",
+  healthy: "default",
+  degraded: "outline",
+  failing: "destructive",
+}
+
+const STATUS_LABEL: Record<OfferSource["status"], string> = {
+  pending_verification: "Pending verification",
+  active: "Enabled",
+  paused: "Paused",
+}
+
+function frequencyLabel(hours: number) {
+  if (hours < 24) return `Every ${hours} hours`
+  if (hours === 24) return "Daily"
+  if (hours === 168) return "Weekly"
+  return `Every ${hours / 24} days`
+}
+
+function formatDateTime(value: string | null) {
+  if (!value) return "Never"
+  const date = new Date(value)
+  if (isNaN(date.getTime())) return "—"
+  return date.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
+}
+
+function FieldError({ id, message }: { id: string; message?: string }) {
+  if (!message) return null
+  return (
+    <p id={id} className="text-sm text-destructive">
+      {message}
+    </p>
+  )
+}
+
+function AddSourceDialog({
+  open,
+  onOpenChange,
+  brands,
+  onCreated,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  brands: Brand[]
+  onCreated: () => void
+}) {
+  const [brandId, setBrandId] = useState("")
+  const [url, setUrl] = useState("")
+  const [label, setLabel] = useState("")
+  const [frequency, setFrequency] = useState("24")
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [formError, setFormError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  const selectable = brands.filter((brand) => brand.status !== "archived")
+
+  function reset() {
+    setBrandId("")
+    setUrl("")
+    setLabel("")
+    setFrequency("24")
+    setErrors({})
+    setFormError(null)
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    setSaving(true)
+    setErrors({})
+    setFormError(null)
+    try {
+      await request("/api/admin/national/sources", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          brand_id: brandId,
+          url,
+          label: label || null,
+          source_type: "official_page",
+          scan_frequency_hours: Number(frequency),
+        }),
+      })
+      reset()
+      onOpenChange(false)
+      onCreated()
+    } catch (error) {
+      if (error instanceof ApiError && error.errors) setErrors(error.errors)
+      setFormError(error instanceof Error ? error.message : "Failed to add source")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) reset()
+        onOpenChange(next)
+      }}
+    >
+      <DialogContent className="sm:max-w-lg">
+        <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
+          <DialogHeader>
+            <DialogTitle>Add source</DialogTitle>
+            <DialogDescription>
+              New sources start as pending verification and are never scanned until permission and terms are recorded and the
+              source is enabled.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="source-brand">Brand</Label>
+            <Select value={brandId} onValueChange={setBrandId}>
+              <SelectTrigger id="source-brand" aria-invalid={Boolean(errors.brand_id)} aria-describedby="source-brand-error">
+                <SelectValue placeholder={selectable.length ? "Select a brand" : "No brands available"} />
+              </SelectTrigger>
+              <SelectContent>
+                {selectable.map((brand) => (
+                  <SelectItem key={brand.id} value={brand.id}>
+                    {brand.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-sm text-muted-foreground">
+              {"Brand not listed? "}
+              <Link href="/admin/national/brands" className="font-medium text-foreground underline underline-offset-4">
+                Create it on the Brands page
+              </Link>
+            </p>
+            <FieldError id="source-brand-error" message={errors.brand_id} />
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="source-type">Source type</Label>
+            <Select value="official_page" disabled>
+              <SelectTrigger id="source-type">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="official_page">Official website page</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-sm text-muted-foreground">Affiliate feeds will be available in a later phase.</p>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="source-url">Page URL</Label>
+            <Input
+              id="source-url"
+              type="url"
+              inputMode="url"
+              placeholder="https://www.example.com/offers"
+              value={url}
+              onChange={(event) => setUrl(event.target.value)}
+              aria-invalid={Boolean(errors.url)}
+              aria-describedby="source-url-error"
+              required
+            />
+            <FieldError id="source-url-error" message={errors.url} />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="source-label">Label (optional)</Label>
+              <Input
+                id="source-label"
+                value={label}
+                maxLength={120}
+                onChange={(event) => setLabel(event.target.value)}
+                placeholder="Student offers page"
+              />
+              <FieldError id="source-label-error" message={errors.label} />
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="source-frequency">Scan frequency</Label>
+              <Select value={frequency} onValueChange={setFrequency}>
+                <SelectTrigger id="source-frequency">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {SCAN_FREQUENCIES_HOURS.map((hours) => (
+                    <SelectItem key={hours} value={String(hours)}>
+                      {frequencyLabel(hours)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          {formError ? (
+            <p role="alert" className="flex items-center gap-2 text-sm text-destructive">
+              <AlertCircle className="size-4" aria-hidden="true" />
+              {formError}
+            </p>
+          ) : null}
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving || !brandId || !url}>
+              {saving ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+              Add source
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function VerifyDialog({ source, onClose, onSaved }: { source: SourceRow | null; onClose: () => void; onSaved: () => void }) {
+  const [permission, setPermission] = useState(false)
+  const [terms, setTerms] = useState(false)
+  const [note, setNote] = useState("")
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [loadedFor, setLoadedFor] = useState<string | null>(null)
+
+  if (source && loadedFor !== source.id) {
+    setLoadedFor(source.id)
+    setPermission(source.permission_verified)
+    setTerms(source.terms_verified)
+    setNote(source.verification_note ?? "")
+    setError(null)
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!source) return
+    setSaving(true)
+    setError(null)
+    try {
+      await request(`/api/admin/national/sources/${source.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "verify", permission_verified: permission, terms_verified: terms, verification_note: note }),
+      })
+      onSaved()
+      onClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save verification")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog
+      open={Boolean(source)}
+      onOpenChange={(open) => {
+        if (!open) {
+          setLoadedFor(null)
+          onClose()
+        }
+      }}
+    >
+      <DialogContent className="sm:max-w-lg">
+        <form onSubmit={submit} className="flex flex-col gap-5">
+          <DialogHeader>
+            <DialogTitle>Record verification</DialogTitle>
+            <DialogDescription className="break-all">{source?.url}</DialogDescription>
+          </DialogHeader>
+          <div className="flex items-start gap-3">
+            <Checkbox id="verify-permission" checked={permission} onCheckedChange={(value) => setPermission(value === true)} />
+            <Label htmlFor="verify-permission" className="flex flex-col items-start gap-1 font-normal leading-relaxed">
+              <span className="font-medium">Permission confirmed</span>
+              <span className="text-muted-foreground">The brand or its affiliate programme allows us to list offers from this page.</span>
+            </Label>
+          </div>
+          <div className="flex items-start gap-3">
+            <Checkbox id="verify-terms" checked={terms} onCheckedChange={(value) => setTerms(value === true)} />
+            <Label htmlFor="verify-terms" className="flex flex-col items-start gap-1 font-normal leading-relaxed">
+              <span className="font-medium">Website terms reviewed</span>
+              <span className="text-muted-foreground">{"The site's terms and robots rules allow automated reading of this page."}</span>
+            </Label>
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="verify-note">Verification note</Label>
+            <Textarea
+              id="verify-note"
+              value={note}
+              maxLength={1000}
+              rows={3}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder="e.g. Approved by the Awin programme manager on 7 Dec 2026"
+            />
+            <p className="text-sm text-muted-foreground">Required when both checks are confirmed.</p>
+          </div>
+          {source?.status === "active" && (!permission || !terms) ? (
+            <p className="text-sm text-muted-foreground">Removing a confirmation returns this source to pending verification.</p>
+          ) : null}
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+              Save verification
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function SourceActions({ source, onVerify, onChanged }: { source: SourceRow; onVerify: () => void; onChanged: (message: string | null) => void }) {
+  const [busy, setBusy] = useState(false)
+  const verified = source.permission_verified && source.terms_verified
+
+  async function setStatus(status: "active" | "paused") {
+    setBusy(true)
+    try {
+      await request(`/api/admin/national/sources/${source.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "set_status", status }),
+      })
+      onChanged(null)
+    } catch (error) {
+      onChanged(error instanceof Error ? error.message : "Failed to update source")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col items-stretch gap-1.5">
+      <Button variant="outline" size="sm" onClick={onVerify}>
+        <ShieldCheck className="size-4" aria-hidden="true" />
+        Verify
+      </Button>
+      {source.status === "active" ? (
+        <Button variant="outline" size="sm" disabled={busy} onClick={() => setStatus("paused")}>
+          <Pause className="size-4" aria-hidden="true" />
+          Pause
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          disabled={busy || !verified}
+          title={verified ? undefined : "Record verification first"}
+          onClick={() => setStatus("active")}
+        >
+          <Play className="size-4" aria-hidden="true" />
+          Enable
+        </Button>
+      )}
+    </div>
+  )
+}
+
+export function SourceManager() {
+  const sources = useSWR<{ sources: SourceRow[] }>("/api/admin/national/sources", fetcher)
+  const brands = useSWR<{ brands: Brand[] }>("/api/admin/national/brands", fetcher)
+  const [adding, setAdding] = useState(false)
+  const [verifying, setVerifying] = useState<SourceRow | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  const error = sources.error as ApiError | undefined
+  const rows = sources.data?.sources ?? []
+  const migrationMissing = error?.code === "migration_required"
+
+  return (
+    <div className="flex flex-col">
+      <PageHeader
+        title="Source Manager"
+        description="Approved brand pages the offer scanner may read. Sources are only scanned once verified and enabled."
+        actions={
+          <>
+            <Button variant="outline" asChild>
+              <Link href="/admin/national/brands">Manage brands</Link>
+            </Button>
+            <Button onClick={() => setAdding(true)} disabled={migrationMissing || !brands.data}>
+              <Plus className="size-4" aria-hidden="true" />
+              Add source
+            </Button>
+          </>
+        }
+      />
+
+      {actionError ? (
+        <p role="alert" className="mb-4 flex items-center gap-2 text-sm text-destructive">
+          <AlertCircle className="size-4" aria-hidden="true" />
+          {actionError}
+        </p>
+      ) : null}
+
+      <Card>
+        <CardContent className="p-0">
+          {sources.isLoading ? (
+            <div className="flex items-center justify-center gap-2 p-10 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              Loading sources
+            </div>
+          ) : error ? (
+            <div className="flex flex-col items-center gap-2 p-10 text-center">
+              <AlertCircle className="size-5 text-destructive" aria-hidden="true" />
+              <p className="font-medium text-foreground">{migrationMissing ? "Automation not installed" : "Could not load sources"}</p>
+              <p className="max-w-md text-pretty text-sm leading-relaxed text-muted-foreground">{error.message}</p>
+            </div>
+          ) : rows.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 p-10 text-center">
+              <p className="font-medium text-foreground">No sources yet</p>
+              <p className="max-w-md text-pretty text-sm leading-relaxed text-muted-foreground">
+                Add a brand&apos;s official offers page to start building the scan list.
+              </p>
+            </div>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Source</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Verification</TableHead>
+                  <TableHead>Scanning</TableHead>
+                  <TableHead>Health</TableHead>
+                  <TableHead>
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((source) => (
+                  <TableRow key={source.id}>
+                    <TableCell className="max-w-56">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="font-medium text-foreground">{source.brand?.name ?? source.brand_id}</span>
+                        <a
+                          href={source.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="truncate text-sm text-muted-foreground underline-offset-4 hover:underline"
+                        >
+                          {source.label ? `${source.label} · ${source.allowed_host}` : source.url}
+                        </a>
+                        <span className="text-xs text-muted-foreground">
+                          {source.source_type === "official_page" ? "Official website page" : "Affiliate feed"}
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={source.status === "active" ? "default" : "outline"}>{STATUS_LABEL[source.status]}</Badge>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-sm">
+                      <div className="flex flex-col gap-0.5">
+                        <span className={source.permission_verified ? "text-foreground" : "text-muted-foreground"}>
+                          {source.permission_verified ? "Permission: yes" : "Permission: no"}
+                        </span>
+                        <span className={source.terms_verified ? "text-foreground" : "text-muted-foreground"}>
+                          {source.terms_verified ? "Terms: reviewed" : "Terms: not reviewed"}
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-sm">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-foreground">{frequencyLabel(source.scan_frequency_hours)}</span>
+                        <span className="text-xs text-muted-foreground">
+                          Last success: {formatDateTime(source.last_success_at)}
+                        </span>
+                        <span className="text-xs tabular-nums text-muted-foreground">
+                          Offers found: {source.discovered_offer_count ?? "—"}
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-col items-start gap-1">
+                        <Badge variant={HEALTH_VARIANT[source.health]}>{HEALTH_LABEL[source.health]}</Badge>
+                        {source.consecutive_failures > 0 ? (
+                          <span className="text-xs text-muted-foreground">
+                            {source.consecutive_failures} consecutive {source.consecutive_failures === 1 ? "failure" : "failures"}
+                          </span>
+                        ) : null}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <SourceActions
+                        source={source}
+                        onVerify={() => setVerifying(source)}
+                        onChanged={(message) => {
+                          setActionError(message)
+                          sources.mutate()
+                        }}
+                      />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <AddSourceDialog
+        open={adding}
+        onOpenChange={setAdding}
+        brands={brands.data?.brands ?? []}
+        onCreated={() => sources.mutate()}
+      />
+      <VerifyDialog source={verifying} onClose={() => setVerifying(null)} onSaved={() => sources.mutate()} />
+    </div>
+  )
+}
