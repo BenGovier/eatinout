@@ -11,7 +11,9 @@
     "build": "next build",
     "start": "node server.js",
     "lint": "next lint",
-    "test": "vitest run",
+    "test": "vitest run && node --test \"tests/**/*.test.mjs\"",
+    "test:inbox": "vitest run",
+    "test:email": "node --test \"tests/**/*.test.mjs\"",
 
     "fill-geo-db": "node scripts/restaurant-postcodes-from-db.mjs",
     "export-restaurants": "node scripts/export-restaurants-to-json.mjs"
