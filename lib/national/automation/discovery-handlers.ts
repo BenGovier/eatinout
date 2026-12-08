@@ -214,7 +214,7 @@ export async function handleGetCandidate(req: NextRequest, id: string, deps: Aut
   const [existing, images] = await Promise.all([
     db
       .from("national_offers")
-      .select("id, title, status, origin, deal_label, description, terms, starts_at, ends_at")
+      .select("id, title, publication_status, origin, deal_label, description, terms, starts_at, ends_at")
       .eq("brand_id", candidate.brand_id)
       .or(
         candidate.matched_offer_id
@@ -230,7 +230,11 @@ export async function handleGetCandidate(req: NextRequest, id: string, deps: Aut
       .limit(50),
   ])
   const imageOptions = [...new Set(((images.data ?? []) as { offer_image_url: string }[]).map((r) => r.offer_image_url))]
-  return json({ success: true, candidate: data, related_offers: existing.data ?? [], image_options: imageOptions })
+  const related = ((existing.data ?? []) as Record<string, unknown>[]).map(({ publication_status, ...rest }) => ({
+    ...rest,
+    status: publication_status,
+  }))
+  return json({ success: true, candidate: data, related_offers: related, image_options: imageOptions })
 }
 
 // ---------------------------------------------------------------------------------------------- review
@@ -367,7 +371,18 @@ export async function handleApproveCandidate(req: NextRequest, id: string, deps:
   return approveResponse(row.result, row.offer_id, row.offer_created)
 }
 
-const rejectBody = z.object({ review_key: UUID, note: optionalText(1000) }).strict()
+/** How an administrator closed a candidate for an offer that is already live. The live offer itself is never changed here. */
+const RESOLUTIONS = { kept_live: "Kept live offer unchanged", updated_manually: "Live offer updated manually in the editor" } as const
+
+const rejectBody = z
+  .object({ review_key: UUID, note: optionalText(1000), resolution: z.enum(["kept_live", "updated_manually"]).optional() })
+  .strict()
+
+function resolutionNote(resolution: keyof typeof RESOLUTIONS | undefined, note: string | null) {
+  if (!resolution) return note
+  const prefix = `[${RESOLUTIONS[resolution]}]`
+  return (note ? `${prefix} ${note}` : prefix).slice(0, 1000)
+}
 
 const REJECT_RESULT_HTTP: Record<string, { status: number; message: string }> = {
   rejected: { status: 200, message: "Candidate rejected" },
@@ -389,20 +404,21 @@ export async function handleRejectCandidate(req: NextRequest, id: string, deps: 
     p_candidate_id: id,
     p_admin_id: auth.adminId,
     p_review_key: parsed.data.review_key,
-    p_note: parsed.data.note ?? null,
+    p_note: resolutionNote(parsed.data.resolution, parsed.data.note ?? null),
   })
   if (isMissingTable(error)) return migrationRequired()
   if (error) return json({ success: false, message: "Rejection failed" }, 500)
   const result = String(Array.isArray(data) ? data[0] : data)
   if (result === "rejected") {
+    const resolution = parsed.data.resolution ?? null
     await writeAudit(db, {
       adminId: auth.adminId,
-      action: "automation.candidate_rejected",
+      action: resolution ? "automation.candidate_resolved" : "automation.candidate_rejected",
       entityType: "national_offer_candidate",
       entityId: id,
       changedFields: ["review_status"],
       before: { review_status: "pending" },
-      after: { review_status: "rejected" },
+      after: { review_status: "rejected", resolution },
     })
   }
   const mapped = REJECT_RESULT_HTTP[result] ?? { status: 409, message: `Rejection refused: ${result.replace(/_/g, " ")}` }

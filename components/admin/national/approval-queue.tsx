@@ -30,11 +30,28 @@ type Candidate = {
   brand: { id: string; name: string; slug: string } | null
   source: { id: string; url: string; label: string | null } | null
 }
-type RelatedOffer = { id: string; title: string; status: string; origin: string }
+type RelatedOffer = {
+  id: string
+  title: string
+  status: string
+  origin: string
+  deal_label?: string | null
+  description?: string | null
+  terms?: string | null
+  starts_at?: string | null
+  ends_at?: string | null
+}
 type CandidateDetail = { candidate: Candidate; related_offers: RelatedOffer[]; image_options: string[] }
+type ReadinessCheck = { key: string; label: string; ok: boolean; reason: string | null }
 
 class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly result?: string, readonly errors?: Record<string, string>) {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly result?: string,
+    readonly errors?: Record<string, string>,
+    readonly readiness?: { ready: boolean; checks: ReadinessCheck[] },
+  ) {
     super(message)
   }
 }
@@ -42,8 +59,20 @@ class ApiError extends Error {
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: "include", cache: "no-store", ...init })
   const body = await res.json().catch(() => ({}))
-  if (!res.ok || body.success === false) throw new ApiError(body.message ?? "Request failed", res.status, body.result, body.errors)
+  if (!res.ok || body.success === false) {
+    throw new ApiError(body.message ?? "Request failed", res.status, body.result, body.errors, body.readiness)
+  }
   return body as T
+}
+
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024
+const COMPARED_FIELDS = ["title", "deal_label", "description", "terms", "starts_at", "ends_at"] as const
+
+type ApprovalOutcome = {
+  offerId: string
+  published: boolean
+  imageUploaded: boolean
+  problems: string[]
 }
 const fetcher = <T,>(url: string) => request<T>(url)
 
@@ -132,22 +161,71 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
   const [includeDestination, setIncludeDestination] = useState(Boolean(text(x.destination_url) || text(x.voucher_code)))
   const [replaceDestination, setReplaceDestination] = useState(false)
   const [image, setImage] = useState<string>("none")
+  const [imageFile, setImageFile] = useState<File | null>(null)
   const [note, setNote] = useState("")
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
-  const [busy, setBusy] = useState<"approve" | "reject" | null>(null)
+  const [busy, setBusy] = useState<"approve" | "publish" | "reject" | "resolve" | null>(null)
+  const [outcome, setOutcome] = useState<ApprovalOutcome | null>(null)
+  const [liveConflict, setLiveConflict] = useState(false)
+
+  const liveMatch =
+    related.find((offer) => offer.id === candidate.matched_offer_id && offer.status !== "draft") ??
+    (liveConflict ? related.find((offer) => offer.status !== "draft") ?? null : null)
 
   const evidence = Object.entries(candidate.evidence ?? {})
     .map(([field, value]) => [field, evidenceText(value)] as const)
     .filter((entry): entry is readonly [string, string] => Boolean(entry[1]))
 
+  function chooseFile(file: File | null) {
+    if (file && file.size > MAX_IMAGE_BYTES) {
+      setErrors((prev) => ({ ...prev, image: "Images must be 4 MB or smaller." }))
+      setImageFile(null)
+      return
+    }
+    setErrors(({ image: _removed, ...rest }) => rest)
+    setImageFile(file)
+  }
+
+  async function uploadImage(offerId: string): Promise<string | null> {
+    if (!imageFile) return null
+    const form = new FormData()
+    form.append("file", imageFile)
+    form.append("treatment", "artwork")
+    try {
+      await request(`/api/admin/national/brands/${candidate.brand_id}/offers/${offerId}/image`, { method: "POST", body: form })
+      return null
+    } catch (err) {
+      return `Image not uploaded: ${(err as ApiError).message}`
+    }
+  }
+
+  async function publish(offerId: string): Promise<string[]> {
+    try {
+      await request(`/api/admin/national/brands/${candidate.brand_id}/offers/${offerId}/publication`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "publish" }),
+      })
+      return []
+    } catch (err) {
+      const apiError = err as ApiError
+      const missing = apiError.readiness?.checks.filter((check) => !check.ok).map((check) => check.reason ?? check.label) ?? []
+      return missing.length > 0 ? missing.map((reason) => `Not published: ${reason}`) : [`Not published: ${apiError.message}`]
+    }
+  }
+
   async function approve(event: FormEvent) {
     event.preventDefault()
-    setBusy("approve")
+    await approveFlow(false)
+  }
+
+  async function approveFlow(andPublish: boolean) {
+    setBusy(andPublish ? "publish" : "approve")
     setErrors({})
     setFormError(null)
     try {
-      await request(`/api/admin/national/automation/candidates/${candidate.id}/approve`, {
+      const approved = await request<{ offer_id: string | null }>(`/api/admin/national/automation/candidates/${candidate.id}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -161,7 +239,7 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
             starts_at: startsAt ? new Date(`${startsAt}T00:00:00Z`).toISOString() : null,
             ends_at: endsAt ? new Date(`${endsAt}T23:59:59Z`).toISOString() : null,
             redemption_method: method,
-            offer_image_url: image === "none" ? null : image,
+            offer_image_url: imageFile || image === "none" ? null : image,
           },
           destination: includeDestination
             ? { destination_url: destinationUrl || null, voucher_code: voucherCode || null, tracking_reference: null }
@@ -170,9 +248,26 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
           note: note || null,
         }),
       })
-      onDone()
+      const offerId = approved.offer_id
+      if (!offerId) {
+        onDone()
+        return
+      }
+      // The draft is already saved at this point; later steps report problems instead of undoing it.
+      const problems: string[] = []
+      const imageProblem = await uploadImage(offerId)
+      if (imageProblem) problems.push(imageProblem)
+      const publishProblems = andPublish ? await publish(offerId) : []
+      problems.push(...publishProblems)
+      setOutcome({
+        offerId,
+        published: andPublish && publishProblems.length === 0,
+        imageUploaded: Boolean(imageFile) && !imageProblem,
+        problems,
+      })
     } catch (err) {
       const apiError = err as ApiError
+      if (apiError.result === "offer_not_draft") setLiveConflict(true)
       setErrors(apiError.errors ?? {})
       setFormError(apiError.message)
     } finally {
@@ -180,14 +275,14 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
     }
   }
 
-  async function reject() {
-    setBusy("reject")
+  async function reject(resolution?: "kept_live" | "updated_manually") {
+    setBusy(resolution ? "resolve" : "reject")
     setFormError(null)
     try {
       await request(`/api/admin/national/automation/candidates/${candidate.id}/reject`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ review_key: reviewKey, note: note || null }),
+        body: JSON.stringify({ review_key: reviewKey, note: note || null, ...(resolution ? { resolution } : {}) }),
       })
       onDone()
     } catch (err) {
@@ -197,7 +292,65 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
     }
   }
 
+  const editorHref = (offerId: string) => `/admin/national/brands/${candidate.brand_id}/offers/${offerId}`
+
+  if (outcome) {
+    return (
+      <div className="flex flex-col gap-6">
+        <DialogHeader>
+          <DialogTitle>{outcome.published ? "Approved and published" : "Saved as a draft offer"}</DialogTitle>
+          <DialogDescription>
+            {outcome.published
+              ? "The offer passed the publication checks and is now live."
+              : "The candidate is approved. The offer stays a draft until it passes the publication checks."}
+          </DialogDescription>
+        </DialogHeader>
+        <ul className="flex flex-col gap-2 text-sm">
+          <li className="flex items-center gap-2 text-foreground">
+            <Check className="size-4 text-primary" aria-hidden="true" />
+            Draft offer saved
+          </li>
+          {outcome.imageUploaded ? (
+            <li className="flex items-center gap-2 text-foreground">
+              <Check className="size-4 text-primary" aria-hidden="true" />
+              Image uploaded
+            </li>
+          ) : null}
+          {outcome.published ? (
+            <li className="flex items-center gap-2 text-foreground">
+              <Check className="size-4 text-primary" aria-hidden="true" />
+              Published after passing readiness checks
+            </li>
+          ) : null}
+          {outcome.problems.map((problem) => (
+            <li key={problem} className="flex items-start gap-2 text-destructive">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              {problem}
+            </li>
+          ))}
+        </ul>
+        <DialogFooter className="gap-2">
+          <Button asChild variant="outline">
+            <a href={editorHref(outcome.offerId)}>Open in offer editor</a>
+          </Button>
+          <Button type="button" onClick={onDone}>
+            Back to queue
+          </Button>
+        </DialogFooter>
+      </div>
+    )
+  }
+
   const err = (key: string) => errors[key]
+  const differences = liveMatch
+    ? COMPARED_FIELDS.map((field) => {
+        const live = text(liveMatch[field as keyof RelatedOffer])
+        const found = text(x[field])
+        const normalise = (v: string) => (field.endsWith("_at") ? toDateInput(v) : v.trim())
+        return { field, live, found, changed: normalise(live) !== normalise(found) }
+      }).filter((row) => row.changed)
+    : []
+
   return (
     <form onSubmit={approve} className="flex flex-col gap-6" noValidate>
       <DialogHeader>
@@ -234,6 +387,59 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
             ))}
           </ul>
         </div>
+      ) : null}
+
+      {liveMatch ? (
+        <section
+          aria-labelledby="live-heading"
+          className="flex flex-col gap-3 rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm"
+        >
+          <h3 id="live-heading" className="font-medium text-foreground">
+            This offer is already {liveMatch.status}
+          </h3>
+          <p className="text-pretty leading-relaxed text-muted-foreground">
+            Automation never changes a live offer. Compare what was found with what is live, then choose how to resolve it.
+            Either choice closes this candidate, and the same page content will not be proposed again.
+          </p>
+          {differences.length === 0 ? (
+            <p className="text-muted-foreground">No differences in title, deal, description, terms or dates.</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Field</TableHead>
+                  <TableHead>Live now</TableHead>
+                  <TableHead>Found on page</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {differences.map((row) => (
+                  <TableRow key={row.field}>
+                    <TableCell className="font-medium">{FIELD_LABELS[row.field] ?? row.field}</TableCell>
+                    <TableCell className="max-w-48 whitespace-normal text-muted-foreground">{row.live || "Empty"}</TableCell>
+                    <TableCell className="max-w-48 whitespace-normal">{row.found || "Empty"}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline" size="sm">
+              <a href={editorHref(liveMatch.id)} target="_blank" rel="noopener noreferrer">
+                Open live offer
+                <ExternalLink className="size-3.5" aria-hidden="true" />
+                <span className="sr-only">(opens in a new tab)</span>
+              </a>
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => reject("kept_live")} disabled={busy !== null}>
+              {busy === "resolve" ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+              Keep live offer unchanged
+            </Button>
+            <Button type="button" size="sm" onClick={() => reject("updated_manually")} disabled={busy !== null}>
+              I updated the live offer
+            </Button>
+          </div>
+        </section>
       ) : null}
 
       <section aria-labelledby="evidence-heading" className="flex flex-col gap-2">
@@ -296,7 +502,7 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
         </div>
         <div className="flex flex-col gap-2 sm:col-span-2">
           <Label htmlFor="c-image">Image</Label>
-          <Select value={image} onValueChange={setImage}>
+          <Select value={image} onValueChange={setImage} disabled={Boolean(imageFile)}>
             <SelectTrigger id="c-image">
               <SelectValue />
             </SelectTrigger>
@@ -309,7 +515,22 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
               ))}
             </SelectContent>
           </Select>
-          <p className="text-sm text-muted-foreground">Only images this brand already uses can be chosen here.</p>
+          <p className="text-sm text-muted-foreground">Choose an image this brand already uses, or upload a new one below.</p>
+        </div>
+        <div className="flex flex-col gap-2 sm:col-span-2">
+          <Label htmlFor="c-upload">Upload promotional artwork (optional)</Label>
+          <Input
+            id="c-upload"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            onChange={(e) => chooseFile(e.target.files?.[0] ?? null)}
+            aria-invalid={Boolean(err("image"))}
+            aria-describedby="c-upload-help c-upload-error"
+          />
+          <p id="c-upload-help" className="text-sm text-muted-foreground">
+            JPEG, PNG or WebP up to 4 MB. It is processed and stored after the draft is saved. Crop photographs in the offer editor.
+          </p>
+          <FieldError id="c-upload-error" message={err("image")} />
         </div>
       </div>
 
@@ -352,14 +573,22 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
       ) : null}
 
       <DialogFooter className="gap-2">
-        <Button type="button" variant="outline" onClick={reject} disabled={busy !== null}>
+        <Button type="button" variant="outline" onClick={() => reject()} disabled={busy !== null}>
           {busy === "reject" ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <X className="size-4" aria-hidden="true" />}
           Reject
         </Button>
-        <Button type="submit" disabled={busy !== null}>
-          {busy === "approve" ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}
-          Approve as draft
-        </Button>
+        {liveMatch ? null : (
+          <>
+            <Button type="submit" variant="outline" disabled={busy !== null}>
+              {busy === "approve" ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}
+              Approve as draft
+            </Button>
+            <Button type="button" onClick={() => approveFlow(true)} disabled={busy !== null}>
+              {busy === "publish" ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}
+              Approve and publish
+            </Button>
+          </>
+        )}
       </DialogFooter>
     </form>
   )
