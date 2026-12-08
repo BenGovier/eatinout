@@ -90,11 +90,19 @@ export const EXTRACTION_SYSTEM_PROMPT = [
   "states that value in context (the sentence or line saying it). Never paraphrase evidence.",
   "If the page does not explicitly state a field, set both value and evidence to null. Never guess, infer or",
   "invent values. A page's publication date, copyright year or 'last updated' date is not an offer start date.",
-  "Dates must be YYYY-MM-DD and only when the page gives a specific day for that offer.",
+  "Dates must be YYYY-MM-DD and only when the page gives a specific day for that offer. UK pages write dates",
+  "day first: '3rd November 2026' and '03/11/2026' are both 2026-11-03. When the page gives a period such as",
+  "'3rd November to 24th December 2026', the first date is start_date and the second is expiry_date.",
+  "deal_label: a short customer-facing label of at most 40 characters stated on the page, such as '£20',",
+  "'2 for 1' or '25% off'.",
+  "terms: the offer's own terms, restrictions and conditions, as short separate sentences that each follow the",
+  "page's wording closely. Leave out general website terms that are not about this offer. The page may include",
+  "a linked terms page after a 'Linked page:' line; use it for this offer's terms.",
   "discount_percent only when a percentage discount is stated. promotional_price only when a price is stated,",
   "written as shown (for example £9.99). voucher_code only when a code to enter is shown.",
-  "redemption_method: 'code' if a voucher code is needed, 'link' if redeemed online without a code,",
-  "'link_and_code' if both, otherwise 'unknown'. redemption_url only if a full https link to redeem is shown.",
+  "redemption_method: 'code' if a voucher code is needed, 'link' if claimed by booking or ordering online or",
+  "by following a link without a code, 'link_and_code' if both, otherwise 'unknown'. redemption_url only if a",
+  "full https link to book, order or claim is shown.",
   "If there are no offers, return an empty offers array.",
 ].join("\n")
 
@@ -133,11 +141,155 @@ export type VerifiedCandidate = {
     redemption_url: string | null
     unsupported_fields: string[]
     missing_fields: string[]
+    /** Fields filled deterministically from other verified evidence rather than from their own quote. */
+    derived_fields?: string[]
   }
   evidence: Record<string, string>
 }
 
-export type VerifyContext = { brandId: string; normalisedContent: string; rawContent: string; allowedHost: string }
+export type VerifyContext = {
+  brandId: string
+  normalisedContent: string
+  rawContent: string
+  allowedHost: string
+  /** Official offer page; relative links are resolved against it. */
+  pageUrl?: string
+  /** Links found on the scanned pages (main page and any followed terms page). */
+  links?: PageLink[]
+}
+
+export type PageLink = { text: string; url: string }
+
+const CLAIM_LINK_WORDS = /\b(book|booking|reserve|reservation|order|claim|redeem|get (the )?(deal|offer))\b/
+
+/** Every https link in the markdown, resolved against the page URL. Images are excluded. */
+export function extractLinks(markdown: string, baseUrl: string): PageLink[] {
+  const seen = new Set<string>()
+  const links: PageLink[] = []
+  for (const match of markdown.matchAll(/(?<!!)\[([^\]]{0,200})\]\(([^)\s]{1,2048})(?:\s+"[^"]{0,200}")?\)/g)) {
+    let url: URL
+    try {
+      url = new URL(match[2], baseUrl)
+    } catch {
+      continue
+    }
+    if (url.protocol !== "https:" || url.username || url.password) continue
+    url.hash = ""
+    const href = url.toString()
+    if (seen.has(href)) continue
+    seen.add(href)
+    links.push({ text: match[1].replace(/\s+/g, " ").trim(), url: href })
+  }
+  return links
+}
+
+const TERMS_LINK_TEXT = /\b(terms|conditions|t ?& ?cs?|t and cs?|small print)\b/
+const TERMS_PATH = /(terms|conditions|t-and-c|tandc|t-cs)/
+const OFFER_WORDS = /\b(offer|promotion|promo|deal|discount)\b/
+
+/** Maximum extra pages fetched per source scan to read an offer's linked terms. */
+export const MAX_LINKED_TERMS_PAGES = 1
+
+/**
+ * The offer-specific terms page linked from an offer page, on the approved host. Generic site-wide terms are
+ * only followed when the link wording says it is about an offer. Returns null when the page is itself a terms page.
+ */
+export function findTermsLink(markdown: string, pageUrl: string, allowedHost: string): PageLink | null {
+  let pagePath: string
+  try {
+    pagePath = decodeURIComponent(new URL(pageUrl).pathname).toLowerCase()
+  } catch {
+    return null
+  }
+  if (TERMS_PATH.test(pagePath)) return null
+  const pageTokens = new Set(identityTokens(pagePath.replace(/[/_-]+/g, " ")))
+  const ranked = extractLinks(markdown, pageUrl)
+    .filter((link) => hostAllowed(link.url, allowedHost) && !sameUrl(link.url, pageUrl))
+    .map((link) => {
+      const text = normaliseForMatch(link.text)
+      const path = decodeURIComponent(new URL(link.url).pathname).toLowerCase()
+      if (!TERMS_LINK_TEXT.test(text) && !TERMS_PATH.test(path)) return null
+      const shared = identityTokens(path.replace(/[/_-]+/g, " ")).filter((token) => pageTokens.has(token)).length
+      if (shared === 0 && !OFFER_WORDS.test(text) && !OFFER_WORDS.test(path)) return null
+      return { link, score: shared * 2 + (OFFER_WORDS.test(text) ? 1 : 0) }
+    })
+    .filter((entry): entry is { link: PageLink; score: number } => entry !== null)
+    .sort((a, b) => b.score - a.score)
+  return ranked[0]?.link ?? null
+}
+
+function sameUrl(a: string, b: string): boolean {
+  const clean = (value: string) => value.replace(/#.*$/, "").replace(/\/+$/, "")
+  return clean(a) === clean(b)
+}
+
+function hostAllowed(url: string, allowedHost: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase()
+    const allowed = allowedHost.toLowerCase().replace(/^www\./, "")
+    return host === allowed || host === `www.${allowed}` || host.endsWith(`.${allowed}`)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Parses a date the model returned into YYYY-MM-DD. Accepts ISO and UK day-first forms
+ * ("3 November 2026", "3rd Nov 2026", "03/11/2026"). Returns null for anything ambiguous or invalid.
+ */
+export function parseOfferDate(value: string | null): string | null {
+  if (!value) return null
+  const text = normaliseForMatch(value).replace(/,/g, " ").replace(/\s+/g, " ").trim()
+  const valid = (year: number, month: number, day: number) => {
+    if (month < 1 || month > 12 || day < 1 || day > 31 || year < 2000 || year > 2100) return null
+    const iso = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`
+    const date = new Date(`${iso}T00:00:00Z`)
+    return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== iso ? null : iso
+  }
+  const iso = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)
+  if (iso) return valid(Number(iso[1]), Number(iso[2]), Number(iso[3]))
+  const numeric = text.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/)
+  if (numeric) {
+    const year = numeric[3].length === 2 ? 2000 + Number(numeric[3]) : Number(numeric[3])
+    return valid(year, Number(numeric[2]), Number(numeric[1]))
+  }
+  const named = text.match(/^(?:[a-z]+day )?(\d{1,2})(?:st|nd|rd|th)?(?: of)? ([a-z]{3,9})\.? (\d{4})$/)
+  if (named) {
+    const month = MONTHS.findIndex((name) => name.startsWith(named[2].slice(0, 3)) && name.startsWith(named[2]))
+    if (month >= 0) return valid(Number(named[3]), month + 1, Number(named[1]))
+  }
+  return null
+}
+
+/** Page split into lines and sentences, each with its significant words, for point-by-point checks. */
+function pageSegments(normalisedContent: string): Set<string>[] {
+  return normaliseForMatch(normalisedContent.replace(/\n/g, " \u2029 "))
+    .split(/\u2029|(?<=[.!?;])\s+/)
+    .map((segment) => new Set(words(segment)))
+    .filter((segment) => segment.size > 0)
+}
+
+/** Splits a multi-point value (terms, restrictions) into its individual points. */
+function points(value: string): string[] {
+  return value
+    .split(/\n+|(?<=[.!?;])\s+(?=[A-Z0-9(•\-])/)
+    .map((point) => point.replace(/^[\s•\-*\d.)]+/, "").replace(/\s+/g, " ").trim())
+    .filter((point) => point.length > 0)
+}
+
+const POINT_OVERLAP = 0.8
+const MULTI_POINT_FIELDS = new Set<TextField>(["description", "terms", "location_restrictions", "eligible_customers"])
+
+const DATE_RANGE = /\b\d{1,2}(st|nd|rd|th)?([ /.-][a-z0-9]{1,9})?([ /.-]\d{2,4})?\s*(-|to|until|till|and)\s*\d{1,2}(st|nd|rd|th)?\b/
+
+/** Short customer-facing label derived only from a verified discount or verified price. */
+export function labelFromVerifiedDeal(discount: number | null, price: string | null): string | null {
+  if (discount !== null && discount >= 1 && discount <= 100) return `${discount}% off`
+  if (!price) return null
+  const trimmed = price.trim()
+  const label = /^\d/.test(trimmed) ? `£${trimmed}` : trimmed
+  return label.length <= 40 ? label : null
+}
 
 const STOPWORDS = new Set(["the", "and", "for", "with", "you", "your", "our", "all", "any", "are", "this", "that", "get", "when", "from"])
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
@@ -178,7 +330,7 @@ function dateInQuote(iso: string, quote: string, keywords: RegExp): boolean {
   const date = new Date(`${iso}T00:00:00Z`)
   if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== iso) return false
   const q = normaliseForMatch(quote)
-  if (!keywords.test(q)) return false
+  if (!keywords.test(q) && !DATE_RANGE.test(q)) return false
   const d = Number(day)
   const m = Number(month)
   const monthName = MONTHS[m - 1]
@@ -188,7 +340,7 @@ function dateInQuote(iso: string, quote: string, keywords: RegExp): boolean {
   return named || numeric
 }
 
-const START_WORDS = /\b(from|starts?|starting|begins?|beginning|launch(es|ing)?|available from|valid from|runs from)\b/
+const START_WORDS = /\b(from|starts?|starting|begins?|beginning|launch(es|ing)?|available|valid|runs?|between|commenc\w*|on sale)\b/
 const END_WORDS = /\b(until|till|til|ends?|ending|expires?|expiry|valid (to|until)|before|by|closes?|last day|runs until)\b/
 const DISCOUNT_WORDS = /\b(off|discount|save|saving|savings|reduction|less)\b/
 const PRICE_WORDS = /(£|\bfor\b|\bonly\b|\bjust\b|\bprice\b|\bnow\b|\bfrom\b)/
@@ -206,19 +358,39 @@ export function verifyOffer(offer: ModelOffer, ctx: VerifyContext): VerifiedCand
     evidence[field] = quote.trim().slice(0, MAX_EVIDENCE_CHARS)
   }
 
+  const derived: string[] = []
   const text: Record<TextField, string | null> = {
     title: null, deal_label: null, description: null, terms: null, location_restrictions: null, eligible_customers: null,
   }
+  let segments: Set<string>[] | null = null
   for (const field of TEXT_FIELDS) {
     const { value, evidence: quote } = offer[field]
-    const clean = value?.replace(/\s+/g, " ").trim() ?? ""
+    const raw = value?.trim() ?? ""
+    const clean = raw.replace(/\s+/g, " ")
     if (!clean) continue
     if (quoteOnPage(quote, ctx.normalisedContent) && overlap(clean, quote) >= TEXT_OVERLAP[field]) {
-      text[field] = clean
+      text[field] = field === "terms" ? points(raw).join("\n") || clean : clean
       accept(field, quote)
-    } else {
-      unsupported.push(field)
+      continue
     }
+    if (!MULTI_POINT_FIELDS.has(field)) {
+      unsupported.push(field)
+      continue
+    }
+    // Longer fields are checked point by point: each kept point must be stated by one line or sentence of the
+    // scanned pages. Points the pages do not state are dropped, never kept.
+    segments ??= pageSegments(ctx.normalisedContent)
+    const kept = points(raw).filter((point) => {
+      const pointWords = words(point)
+      if (pointWords.length < 3) return false
+      return segments!.some((segment) => pointWords.filter((word) => segment.has(word)).length / pointWords.length >= POINT_OVERLAP)
+    })
+    if (kept.length === 0) {
+      unsupported.push(field)
+      continue
+    }
+    text[field] = kept.join(field === "terms" ? "\n" : " ")
+    evidence[field] = kept.join(" ").slice(0, MAX_EVIDENCE_CHARS)
   }
   if (!text.title) return null
 
@@ -261,9 +433,10 @@ export function verifyOffer(offer: ModelOffer, ctx: VerifyContext): VerifiedCand
   const checkDate = (field: "start_date" | "expiry_date", keywords: RegExp): string | null => {
     const { value, evidence: quote } = offer[field]
     if (!value) return null
-    if (quoteOnPage(quote, ctx.normalisedContent) && dateInQuote(value.trim(), quote, keywords)) {
+    const iso = parseOfferDate(value)
+    if (iso && quoteOnPage(quote, ctx.normalisedContent) && dateInQuote(iso, quote, keywords)) {
       accept(field, quote)
-      return value.trim()
+      return iso
     }
     unsupported.push(field)
     return null
@@ -282,7 +455,9 @@ export function verifyOffer(offer: ModelOffer, ctx: VerifyContext): VerifiedCand
     let ok = false
     try {
       const url = new URL(raw)
-      ok = url.protocol === "https:" && !url.username && !url.password && raw.length <= 2048 && ctx.rawContent.includes(raw)
+      ok =
+        url.protocol === "https:" && !url.username && !url.password && raw.length <= 2048 &&
+        (ctx.rawContent.includes(raw) || (ctx.links ?? []).some((link) => sameUrl(link.url, raw)))
     } catch {
       ok = false
     }
@@ -303,6 +478,38 @@ export function verifyOffer(offer: ModelOffer, ctx: VerifyContext): VerifiedCand
   if (code && method === "link") method = "link_and_code"
   if (code && !method) method = "code"
   if (!code && method === "code") method = null
+
+  // The terms and claim routes may be different pages: when the offer gives no link of its own, use a booking,
+  // ordering or claim link on the brand's own site, preferring one whose wording refers to this offer.
+  if (!redemptionUrl && !code && (method === null || method === "link")) {
+    const offerWords = new Set(identityTokens(text.title))
+    const claim = (ctx.links ?? [])
+      .filter((link) => hostAllowed(link.url, ctx.allowedHost) && CLAIM_LINK_WORDS.test(normaliseForMatch(link.text)))
+      .map((link) => ({
+        link,
+        score: identityTokens(`${link.text} ${decodeURIComponent(new URL(link.url).pathname)}`).filter((w) => offerWords.has(w)).length,
+      }))
+      .sort((a, b) => b.score - a.score)[0]
+    if (claim) {
+      redemptionUrl = claim.link.url
+      evidence.redemption_url = `${claim.link.text} (${claim.link.url})`.slice(0, MAX_EVIDENCE_CHARS)
+      if (!method) {
+        method = "link"
+        evidence.redemption_method = evidence.redemption_url
+        derived.push("redemption_method")
+      }
+      derived.push("redemption_url")
+    }
+  }
+
+  if (!text.deal_label) {
+    const label = labelFromVerifiedDeal(discount, price)
+    if (label) {
+      text.deal_label = label
+      evidence.deal_label = evidence.discount_percent ?? evidence.promotional_price
+      derived.push("deal_label")
+    }
+  }
 
   if (!text.deal_label && discount === null && price === null && !code && !text.description) return null
 
@@ -328,8 +535,9 @@ export function verifyOffer(offer: ModelOffer, ctx: VerifyContext): VerifiedCand
     eligible_customers: text.eligible_customers,
     redemption_method: method,
     redemption_url: redemptionUrl,
-    unsupported_fields: [...new Set(unsupported)],
+    unsupported_fields: [...new Set(unsupported)].filter((field) => !derived.includes(field)),
     missing_fields: missing,
+    derived_fields: derived,
   }
   return {
     offerKey: offerKey(ctx.brandId, extracted.title, extracted.eligible_customers),

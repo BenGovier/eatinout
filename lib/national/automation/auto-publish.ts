@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type { VerifiedCandidate } from "./extraction"
+import { storedArtworkUrl } from "./automation-reasons"
 import {
   downloadApprovedImage,
   fetchOwnStorageImage,
@@ -21,6 +22,7 @@ export type PendingCandidate = {
   content_hash: string
   matched_offer_id: string | null
   extracted: Extracted
+  automation_reasons?: unknown
 }
 
 export type OfferPayload = {
@@ -64,7 +66,7 @@ export type AutoPublishSummary = {
 
 export type AutoPublishDeps = {
   listPending(sourceId: string): Promise<PendingCandidate[]>
-  flag(candidate: PendingCandidate, reasons: string[]): Promise<void>
+  flag(candidate: PendingCandidate, reasons: string[], artworkUrl?: string | null): Promise<void>
   apply(input: {
     runId: string
     leaseOwner: string
@@ -172,24 +174,18 @@ export async function autoPublishPending(
   const pending = await deps.listPending(ctx.source.id)
   for (const candidate of pending) {
     try {
-      if (candidate.matched_offer_id) {
-        await deps.flag(candidate, ["possible_manual_duplicate"])
-        summary.exceptions += 1
-        continue
-      }
       const { offer, destination, blockers } = buildOfferPayload(candidate.extracted, { pageUrl: ctx.pageUrl, now: ctx.now })
+      if (candidate.matched_offer_id) blockers.unshift("possible_manual_duplicate")
+
+      // Artwork is prepared even when the offer is held back, so the administrator sees it in the Approval Queue.
+      // A previously prepared image for the same content is reused rather than rendered again.
+      const imageUrl =
+        storedArtworkUrl(candidate.automation_reasons) ??
+        (await deps.prepareImage({ brand: ctx.brand, source: ctx.source, offer, markdown: ctx.markdown }).catch(() => null))
+      if (!imageUrl) blockers.push("image_failed")
       if (!ctx.publish) blockers.push("auto_publication_disabled")
       if (blockers.length > 0) {
-        await deps.flag(candidate, blockers)
-        summary.exceptions += 1
-        continue
-      }
-
-      const imageUrl = await deps
-        .prepareImage({ brand: ctx.brand, source: ctx.source, offer, markdown: ctx.markdown })
-        .catch(() => null)
-      if (!imageUrl) {
-        await deps.flag(candidate, ["image_failed"])
+        await deps.flag(candidate, blockers, imageUrl)
         summary.exceptions += 1
         continue
       }
@@ -287,7 +283,7 @@ export function supabaseAutoPublishDeps(
     async listPending(sourceId) {
       const { data, error } = await db
         .from("national_offer_candidates")
-        .select("id, offer_key, content_hash, matched_offer_id, extracted")
+        .select("id, offer_key, content_hash, matched_offer_id, extracted, automation_reasons")
         .eq("source_id", sourceId)
         .eq("review_status", "pending")
         .order("created_at", { ascending: true })
@@ -295,10 +291,12 @@ export function supabaseAutoPublishDeps(
       if (error) throw new Error(`pending candidates lookup failed: ${error.message}`)
       return (data ?? []) as PendingCandidate[]
     },
-    async flag(candidate, reasons) {
+    async flag(candidate, reasons, artworkUrl) {
+      const stored: unknown[] = [...new Set(reasons)].slice(0, 20)
+      if (artworkUrl && artworkUrl.length <= 1000) stored.push({ artwork_url: artworkUrl })
       const { error } = await db
         .from("national_offer_candidates")
-        .update({ automation_status: "exception", automation_reasons: reasons, automation_checked_at: new Date().toISOString() })
+        .update({ automation_status: "exception", automation_reasons: stored, automation_checked_at: new Date().toISOString() })
         .eq("id", candidate.id)
         .eq("review_status", "pending")
         .eq("content_hash", candidate.content_hash)

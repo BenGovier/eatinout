@@ -21,6 +21,21 @@ export const AUTOMATION_REASON_TEXT: Record<string, string> = {
   terms_too_long: "The terms are longer than 5,000 characters.",
 }
 
+/**
+ * automation_reasons holds reason codes (strings) plus, when artwork was prepared for a held-back candidate,
+ * one `{ artwork_url }` entry. Readers that only want reason codes keep filtering for strings.
+ */
+export function storedArtworkUrl(reasons: unknown): string | null {
+  if (!Array.isArray(reasons)) return null
+  for (const entry of reasons) {
+    if (entry && typeof entry === "object" && typeof (entry as { artwork_url?: unknown }).artwork_url === "string") {
+      const url = (entry as { artwork_url: string }).artwork_url
+      if (/^https:\/\//.test(url)) return url
+    }
+  }
+  return null
+}
+
 export function describeAutomationReason(code: string): string {
   return AUTOMATION_REASON_TEXT[code] ?? `Not published automatically (${code}).`
 }

@@ -15,7 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { PageHeader } from "@/components/admin/patterns/page-header"
 import type { DbDiagnostic } from "@/lib/national/automation/db-diagnostics"
-import { describeAutomationReason } from "@/lib/national/automation/automation-reasons"
+import { describeAutomationReason, storedArtworkUrl } from "@/lib/national/automation/automation-reasons"
 import { DbDiagnosticDetails, readDiagnostic } from "@/components/admin/national/db-diagnostic-details"
 
 type Extracted = Record<string, unknown>
@@ -104,6 +104,7 @@ function automationReasonCodes(value: unknown): string[] {
 
 function AutomationExceptionNotice({ candidate }: { candidate: Candidate }) {
   const reasons = automationReasonCodes(candidate.automation_reasons)
+  const artworkUrl = storedArtworkUrl(candidate.automation_reasons)
   if (candidate.automation_status !== "exception" || reasons.length === 0) return null
   return (
     <section
@@ -114,11 +115,25 @@ function AutomationExceptionNotice({ candidate }: { candidate: Candidate }) {
         <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
         Not published automatically
       </h3>
-      <ul className="flex flex-col gap-1 text-sm leading-relaxed text-foreground">
+      <p className="text-sm text-muted-foreground">
+        {reasons.length === 1 ? "1 requirement outstanding:" : `${reasons.length} requirements outstanding:`}
+      </p>
+      <ul className="flex list-disc flex-col gap-1 pl-5 text-sm leading-relaxed text-foreground">
         {reasons.map((code) => (
           <li key={code}>{describeAutomationReason(code)}</li>
         ))}
       </ul>
+      {artworkUrl ? (
+        <figure className="flex flex-col gap-1">
+          {/* eslint-disable-next-line @next/next/no-img-element -- stored automation artwork on the app's own storage */}
+          <img
+            src={artworkUrl}
+            alt={`Generated promotional artwork for ${candidate.extracted?.title ?? "this offer"}`}
+            className="aspect-video w-full max-w-sm rounded-md border border-border object-cover"
+          />
+          <figcaption className="text-xs text-muted-foreground">Artwork prepared automatically</figcaption>
+        </figure>
+      ) : null}
       {candidate.automation_checked_at ? (
         <p className="text-xs text-muted-foreground">
           Checked {new Date(candidate.automation_checked_at).toLocaleString("en-GB")}

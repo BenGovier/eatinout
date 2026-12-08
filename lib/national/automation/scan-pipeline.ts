@@ -6,7 +6,10 @@ import {
   buildExtractionUserMessage,
   contentBudgetChars,
   EXTRACTION_SYSTEM_PROMPT,
+  extractLinks,
+  findTermsLink,
   identityTokens,
+  MAX_LINKED_TERMS_PAGES,
   matchManualOffer,
   OPENAI_OUTPUT_SCHEMA,
   parseAndVerify,
@@ -102,6 +105,60 @@ export type SourceScanSummary = {
   candidatesDuplicate: number
   /** Reservations whose billing outcome is unknown and stay counted at their estimate. */
   unsettledUsageIds: string[]
+}
+
+/** Readable text kept from a linked terms page. */
+export const LINKED_PAGE_MAX_CHARS = 20_000
+
+/**
+ * Fetches one linked page under its own budget reservation and the same host checks as the offer page.
+ * Returns its markdown, or null on any refusal or failure (the scan then continues with the offer page only).
+ */
+async function scrapeLinkedPage(
+  deps: PipelineDeps,
+  input: { runId: string; leaseOwner: string; source: ScanSource; url: string; unsettled: string[] },
+): Promise<string | null> {
+  const { store, config } = deps
+  const { runId, leaseOwner, source, url, unsettled } = input
+  if (!config.firecrawlApiKey) return null
+  const target = await checkTarget(url, source.allowed_host, deps.resolve)
+  if (!target.ok) return null
+  const reservation = await store.reserve({
+    provider: "firecrawl",
+    idempotencyKey: `scrape:${runId}:${source.id}:terms`,
+    scanRunId: runId,
+    sourceId: source.id,
+    estimatedCredits: FIRECRAWL_CREDITS_RESERVED_PER_SCRAPE,
+    estimatedCostPence: firecrawlCostPence(config, FIRECRAWL_CREDITS_RESERVED_PER_SCRAPE),
+  })
+  if (!reservation.allowed || !reservation.usageId) return null
+  const usageId = reservation.usageId
+  const auth = await store.authorize(usageId, leaseOwner)
+  if (!auth.allowed) {
+    await store.settle(usageId, { kind: "released" })
+    return null
+  }
+  const scraped = await deps.scrape({ url: target.url, apiKey: config.firecrawlApiKey })
+  if (scraped.kind === "not_charged") {
+    await store.settle(usageId, { kind: "committed", provider: "firecrawl", costPence: 0, credits: 0 })
+    return null
+  }
+  if (scraped.kind === "unknown") {
+    unsettled.push(usageId)
+    return null
+  }
+  await store.settle(usageId, {
+    kind: "committed",
+    provider: "firecrawl",
+    costPence: firecrawlCostPence(config, scraped.credits),
+    credits: scraped.credits,
+  })
+  if (scraped.finalUrl) {
+    const final = await checkTarget(scraped.finalUrl, source.allowed_host, deps.resolve)
+    if (!final.ok) return null
+  }
+  if (scraped.siteStatus !== null && (scraped.siteStatus < 200 || scraped.siteStatus >= 400)) return null
+  return scraped.markdown
 }
 
 /** Similarity threshold above which a renamed title is treated as the same offer (keeps its existing key). */
@@ -259,9 +316,24 @@ export async function scanSource(
   // ---- OpenAI ----------------------------------------------------------------------------------
   if (!config.openaiApiKey) return changedButNotExtracted("provider_not_configured", "skipped")
 
+  // ---- Linked terms page (bounded, optional) ------------------------------------------------------
+  // The fingerprint above covers the offer page only, so unchanged-page skipping is unaffected. Any failure here
+  // leaves the scan working from the offer page alone.
+  let combinedMarkdown = scraped.markdown
+  const links = extractLinks(scraped.markdown, scraped.finalUrl ?? target.url)
+  const termsLink = findTermsLink(scraped.markdown, scraped.finalUrl ?? target.url, source.allowed_host)
+  if (termsLink && MAX_LINKED_TERMS_PAGES > 0) {
+    const linked = await scrapeLinkedPage(deps, { runId, leaseOwner, source, url: termsLink.url, unsettled })
+    if (linked) {
+      combinedMarkdown = `${scraped.markdown}\n\n---\nLinked page: ${termsLink.url}\n\n${linked.slice(0, LINKED_PAGE_MAX_CHARS)}`
+      links.push(...extractLinks(linked, termsLink.url))
+    }
+  }
+  const combinedNormalised = combinedMarkdown === scraped.markdown ? normalised : normaliseContent(combinedMarkdown)
+
   const brand = await store.brandContext(source.brand_id)
   const overhead = EXTRACTION_SYSTEM_PROMPT.length + buildExtractionUserMessage({ brandName: brand.brandName, pageUrl: target.url, content: "" }).length
-  const pageContent = scraped.markdown.slice(0, contentBudgetChars(deps.limits.maxInputTokensPerExtraction, overhead))
+  const pageContent = combinedMarkdown.slice(0, contentBudgetChars(deps.limits.maxInputTokensPerExtraction, overhead))
   const user = buildExtractionUserMessage({ brandName: brand.brandName, pageUrl: target.url, content: pageContent })
   const estimatedInputTokens = estimateTokens(EXTRACTION_SYSTEM_PROMPT) + estimateTokens(user)
   const maxOutputTokens = deps.limits.maxOutputTokensPerExtraction
@@ -312,9 +384,11 @@ export async function scanSource(
 
   const parsed = parseAndVerify(extracted.content, {
     brandId: source.brand_id,
-    normalisedContent: normalised,
-    rawContent: scraped.markdown,
+    normalisedContent: combinedNormalised,
+    rawContent: combinedMarkdown,
     allowedHost: source.allowed_host,
+    pageUrl: scraped.finalUrl ?? target.url,
+    links,
   })
   if (!parsed.ok) return changedButNotExtracted(parsed.code, "failed")
 
