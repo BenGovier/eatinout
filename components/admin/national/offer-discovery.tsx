@@ -1,0 +1,231 @@
+"use client"
+
+import { useState } from "react"
+import Link from "next/link"
+import useSWR from "swr"
+import { AlertCircle, CheckCircle2, CircleSlash, Loader2, ScanSearch } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { PageHeader } from "@/components/admin/patterns/page-header"
+
+type Overview = {
+  pendingCandidates: number
+  sources: { total: number; scannable: number; failing: number }
+  lastRun: { id: string; trigger_type: string; status: string; started_at: string; finished_at: string | null } | null
+  spend: { spentPence: number; heldPence: number }
+  readiness: { masterSwitch: boolean; firecrawlConfigured: boolean; openaiConfigured: boolean }
+}
+type ScanRow = {
+  id: string
+  run_id: string
+  status: string
+  extraction_status: string | null
+  error_code: string | null
+  candidates_new: number
+  candidates_changed: number
+  candidates_duplicate: number
+  started_at: string
+  source: { id: string; url: string; label: string | null; brand: { id: string; name: string } | null } | null
+}
+type ScanNowResponse = { status: string; message: string; sources: { billing_unconfirmed: boolean }[] }
+
+class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+  }
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, { credentials: "include", cache: "no-store", ...init })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok || body.success === false) throw new ApiError(body.message ?? "Request failed", res.status)
+  return body as T
+}
+const fetcher = <T,>(url: string) => request<T>(url)
+
+const pounds = (pence: number) => `£${(pence / 100).toFixed(2)}`
+const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })
+
+const SCAN_STATUS_VARIANT: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
+  changed: "default",
+  unchanged: "secondary",
+  failed: "destructive",
+  skipped: "outline",
+}
+
+function ReadinessItem({ ok, label }: { ok: boolean; label: string }) {
+  return (
+    <li className="flex items-center gap-2 text-sm">
+      {ok ? (
+        <CheckCircle2 className="size-4 text-primary" aria-hidden="true" />
+      ) : (
+        <CircleSlash className="size-4 text-muted-foreground" aria-hidden="true" />
+      )}
+      <span className={ok ? "text-foreground" : "text-muted-foreground"}>{label}</span>
+      <span className="sr-only">{ok ? "ready" : "not ready"}</span>
+    </li>
+  )
+}
+
+function Stat({ label, value, href }: { label: string; value: string; href?: string }) {
+  const body = (
+    <CardContent className="flex flex-col gap-1 p-5">
+      <span className="text-sm text-muted-foreground">{label}</span>
+      <span className="text-2xl font-semibold tabular-nums text-foreground">{value}</span>
+    </CardContent>
+  )
+  return <Card>{href ? <Link href={href} className="block rounded-lg hover:bg-muted/40">{body}</Link> : body}</Card>
+}
+
+export function OfferDiscovery() {
+  const overview = useSWR<{ overview: Overview }>("/api/admin/national/automation/overview", fetcher)
+  const history = useSWR<{ scans: ScanRow[] }>("/api/admin/national/automation/scans", fetcher)
+  const [scanning, setScanning] = useState(false)
+  const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null)
+
+  const o = overview.data?.overview
+  const ready = Boolean(o?.readiness.masterSwitch && o.readiness.firecrawlConfigured && o.readiness.openaiConfigured)
+
+  async function scanNow() {
+    setScanning(true)
+    setNotice(null)
+    try {
+      const result = await request<ScanNowResponse>("/api/admin/national/automation/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      })
+      const unconfirmed = result.sources.some((s) => s.billing_unconfirmed)
+      setNotice({
+        tone: "ok",
+        text: unconfirmed ? `${result.message}. Some provider charges could not be confirmed and stay reserved.` : result.message,
+      })
+    } catch (err) {
+      setNotice({ tone: "error", text: (err as ApiError).message })
+    } finally {
+      setScanning(false)
+      overview.mutate()
+      history.mutate()
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Offer Discovery"
+        description="Scan verified sources for national offers. Found offers go to the Approval Queue and are never published automatically."
+        actions={
+          <>
+            <Button asChild variant="outline">
+              <Link href="/admin/national/sources">Sources</Link>
+            </Button>
+            <Button onClick={scanNow} disabled={scanning || !ready}>
+              {scanning ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <ScanSearch className="size-4" aria-hidden="true" />}
+              {scanning ? "Scanning" : "Scan due sources"}
+            </Button>
+          </>
+        }
+      />
+
+      {notice ? (
+        <div
+          role={notice.tone === "error" ? "alert" : "status"}
+          className={
+            notice.tone === "error"
+              ? "flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
+              : "flex items-start gap-2 rounded-md border border-border bg-muted/40 p-3 text-sm text-foreground"
+          }
+        >
+          {notice.tone === "error" ? <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" /> : <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
+          {notice.text}
+        </div>
+      ) : null}
+
+      {overview.error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {(overview.error as ApiError).message}
+        </p>
+      ) : !o ? (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          Loading overview
+        </div>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-4">
+          <Stat label="Awaiting approval" value={String(o.pendingCandidates)} href="/admin/national/approvals" />
+          <Stat label="Scannable sources" value={`${o.sources.scannable} of ${o.sources.total}`} />
+          <Stat label="Spent this month" value={pounds(o.spend.spentPence)} />
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm font-medium text-muted-foreground">Readiness</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <ul className="flex flex-col gap-1.5">
+                <ReadinessItem ok={o.readiness.masterSwitch} label="Automation switched on" />
+                <ReadinessItem ok={o.readiness.firecrawlConfigured} label="Firecrawl key set" />
+                <ReadinessItem ok={o.readiness.openaiConfigured} label="OpenAI key set" />
+              </ul>
+              {o.spend.heldPence > 0 ? (
+                <p className="mt-3 text-sm text-muted-foreground">{pounds(o.spend.heldPence)} reserved for unconfirmed charges</p>
+              ) : null}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Recent scans</CardTitle>
+        </CardHeader>
+        <CardContent className="p-0">
+          {history.error ? (
+            <p className="p-6 text-sm text-destructive" role="alert">
+              {(history.error as ApiError).message}
+            </p>
+          ) : !history.data ? (
+            <p className="p-6 text-sm text-muted-foreground">Loading scans</p>
+          ) : history.data.scans.length === 0 ? (
+            <p className="p-6 text-sm text-muted-foreground">No scans yet.</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Source</TableHead>
+                  <TableHead>Result</TableHead>
+                  <TableHead>Candidates</TableHead>
+                  <TableHead>When</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {history.data.scans.map((scan) => (
+                  <TableRow key={scan.id}>
+                    <TableCell>
+                      <div className="flex flex-col">
+                        <span className="font-medium">{scan.source?.brand?.name ?? "Unknown brand"}</span>
+                        <span className="max-w-xs truncate text-sm text-muted-foreground">
+                          {scan.source?.label ?? scan.source?.url ?? scan.id}
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-col items-start gap-1">
+                        <Badge variant={SCAN_STATUS_VARIANT[scan.status] ?? "outline"}>{scan.status}</Badge>
+                        {scan.error_code ? <span className="text-sm text-muted-foreground">{scan.error_code.replace(/_/g, " ")}</span> : null}
+                      </div>
+                    </TableCell>
+                    <TableCell className="tabular-nums text-muted-foreground">
+                      {scan.candidates_new} new &middot; {scan.candidates_changed} changed
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">{when(scan.started_at)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
