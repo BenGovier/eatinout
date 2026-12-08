@@ -315,7 +315,11 @@ export const BASE_SCHEMA = `
   create table public.national_offer_events (id uuid primary key default gen_random_uuid());
 `
 
-const MIGRATIONS = ["20261207120000_national_automation_foundations.sql", "20261208120000_national_candidate_approval.sql"]
+const MIGRATIONS = [
+  "20261207120000_national_automation_foundations.sql",
+  "20261208120000_national_candidate_approval.sql",
+  "20261209120000_national_offer_automation.sql",
+]
 
 export async function createDatabase(seed: string) {
   const pg = new PGlite()
