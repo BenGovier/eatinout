@@ -17,6 +17,7 @@ import { PageHeader } from "@/components/admin/patterns/page-header"
 import type { DbDiagnostic } from "@/lib/national/automation/db-diagnostics"
 import { describeAutomationReason, storedArtworkUrl } from "@/lib/national/automation/automation-reasons"
 import { DbDiagnosticDetails, readDiagnostic } from "@/components/admin/national/db-diagnostic-details"
+import { ReprocessAction } from "@/components/admin/national/reprocess-action"
 
 type Extracted = Record<string, unknown>
 type Candidate = {
@@ -649,6 +650,35 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
   )
 }
 
+function CandidateActions({
+  candidate,
+  onReview,
+  onFinished,
+}: {
+  candidate: Candidate
+  onReview: (id: string) => void
+  onFinished: () => void
+}) {
+  if (candidate.review_status === "pending") {
+    return (
+      <div className="flex items-center justify-end gap-2">
+        <ReprocessAction candidateId={candidate.id} mode="pending" onFinished={onFinished} />
+        <Button size="sm" variant="outline" onClick={() => onReview(candidate.id)}>
+          Review
+        </Button>
+      </div>
+    )
+  }
+  if (candidate.review_status === "rejected") {
+    return (
+      <div className="flex items-center justify-end">
+        <ReprocessAction candidateId={candidate.id} mode="rejected" onFinished={onFinished} />
+      </div>
+    )
+  }
+  return null
+}
+
 export function ApprovalQueue() {
   const [status, setStatus] = useState("pending")
   const [reviewing, setReviewing] = useState<string | null>(null)
@@ -713,11 +743,7 @@ export function ApprovalQueue() {
                     <span className="text-sm text-muted-foreground">
                       Found {new Date(c.created_at).toLocaleDateString("en-GB")}
                     </span>
-                    {c.review_status === "pending" ? (
-                      <Button size="sm" variant="outline" onClick={() => setReviewing(c.id)}>
-                        Review
-                      </Button>
-                    ) : null}
+                    <CandidateActions candidate={c} onReview={setReviewing} onFinished={() => mutate()} />
                   </div>
                 </li>
               ))}
@@ -745,11 +771,7 @@ export function ApprovalQueue() {
                     </TableCell>
                     <TableCell className="text-muted-foreground">{new Date(c.created_at).toLocaleDateString("en-GB")}</TableCell>
                     <TableCell className="text-right">
-                      {c.review_status === "pending" ? (
-                        <Button size="sm" variant="outline" onClick={() => setReviewing(c.id)}>
-                          Review
-                        </Button>
-                      ) : null}
+                      <CandidateActions candidate={c} onReview={setReviewing} onFinished={() => mutate()} />
                     </TableCell>
                   </TableRow>
                 ))}

@@ -105,7 +105,17 @@ export type SourceScanSummary = {
   candidatesDuplicate: number
   /** Reservations whose billing outcome is unknown and stay counted at their estimate. */
   unsettledUsageIds: string[]
+  sourceScanId?: string | null
+  /** Reprocessing only: the fresh extraction of the requested promotion, or null when the page no longer shows it. */
+  reprocessMatch?: RecordExtractionInput["candidates"][number] | null
 }
+
+/**
+ * Reprocessing one existing candidate. For a pending candidate whose content changed, the fresh version is held back
+ * from the scan record (which would otherwise supersede it with a new row) so the caller can update the existing
+ * candidate in place. A rejected candidate's fresh version is recorded normally, leaving the rejection untouched.
+ */
+export type ReprocessTarget = { offerKey: string; contentHash: string; mode: "pending" | "rejected" }
 
 /** Readable text kept from a linked terms page. */
 export const LINKED_PAGE_MAX_CHARS = 20_000
@@ -202,7 +212,7 @@ export function reconcileOfferKeys(candidates: VerifiedCandidate[], known: Brand
  */
 export async function scanSource(
   deps: PipelineDeps,
-  input: { runId: string; leaseOwner: string; source: ScanSource },
+  input: { runId: string; leaseOwner: string; source: ScanSource; reprocess?: ReprocessTarget },
 ): Promise<SourceScanSummary> {
   const { store, config } = deps
   const { runId, leaseOwner, source } = input
@@ -213,6 +223,7 @@ export async function scanSource(
     partial: Omit<RecordExtractionInput, "runId" | "leaseOwner" | "sourceId" | "expected" | "candidates"> & {
       candidates?: RecordExtractionInput["candidates"]
     },
+    reprocessMatch?: RecordExtractionInput["candidates"][number] | null,
   ): Promise<SourceScanSummary> => {
     const res = await store.recordExtraction({
       runId,
@@ -233,6 +244,8 @@ export async function scanSource(
       candidatesChanged: res.candidatesChanged,
       candidatesDuplicate: res.candidatesDuplicate,
       unsettledUsageIds: unsettled,
+      sourceScanId: res.sourceScanId,
+      ...(input.reprocess ? { reprocessMatch: reprocessMatch ?? null } : {}),
     }
   }
   const fail = (errorCode: string, httpStatus: number | null = null, errorMessage: string | null = null) =>
@@ -392,21 +405,34 @@ export async function scanSource(
   })
   if (!parsed.ok) return changedButNotExtracted(parsed.code, "failed")
 
-  const candidates = reconcileOfferKeys(parsed.candidates, brand.knownOffers).slice(0, 25)
-  return record({
-    scanStatus: "changed",
-    httpStatus: scraped.siteStatus,
-    errorCode: null,
-    errorMessage: null,
-    contentHash: fingerprint,
-    evidenceExcerpt: excerpt,
-    extractionStatus: "succeeded",
-    candidates: candidates.map((candidate) => ({
+  const candidates = reconcileOfferKeys(parsed.candidates, brand.knownOffers)
+    .slice(0, 25)
+    .map((candidate) => ({
       offer_key: candidate.offerKey,
       content_hash: candidate.contentHash,
       matched_offer_id: matchManualOffer(candidate.extracted.title, brand.manualOffers),
       extracted: candidate.extracted,
       evidence: candidate.evidence,
-    })),
-  })
+    }))
+
+  const reprocessTarget = input.reprocess
+  const match = reprocessTarget
+    ? (candidates.find((candidate) => candidate.offer_key === reprocessTarget.offerKey) ?? null)
+    : null
+  const holdBack = Boolean(
+    reprocessTarget && match && reprocessTarget.mode === "pending" && match.content_hash !== reprocessTarget.contentHash,
+  )
+  return record(
+    {
+      scanStatus: "changed",
+      httpStatus: scraped.siteStatus,
+      errorCode: null,
+      errorMessage: null,
+      contentHash: fingerprint,
+      evidenceExcerpt: excerpt,
+      extractionStatus: "succeeded",
+      candidates: holdBack ? candidates.filter((candidate) => candidate !== match) : candidates,
+    },
+    match,
+  )
 }

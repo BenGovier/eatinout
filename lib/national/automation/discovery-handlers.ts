@@ -13,6 +13,13 @@ import { buildDbDiagnostic, logDbDiagnostic, type DbErrorLike } from "./db-diagn
 import { runManualScan, type ManualScanResult } from "./discovery"
 import { automationMasterSwitchOn } from "./jobs"
 import { providerConfig } from "./provider-config"
+import {
+  reprocessCandidate,
+  supabaseReprocessDeps,
+  type ReprocessDeps,
+  type ReprocessOutcome,
+  type ReprocessResult,
+} from "./reprocess"
 
 const UUID = z.string().uuid()
 const CANDIDATE_COLUMNS =
@@ -234,7 +241,9 @@ export function describeScan(result: Extract<ManualScanResult, { sources: unknow
   if (summary.autoPublicationEnabled) {
     parts.push(`${summary.published} published`)
     if (summary.updated > 0) parts.push(`${summary.updated} updated`)
-    parts.push(`${summary.attention} ${summary.attention === 1 ? "requires" : "require"} attention`)
+    if (summary.attention > 0) {
+      parts.push(`${plural(summary.attention, "candidate", "candidates")} in Review exceptions still ${summary.attention === 1 ? "needs" : "need"} attention`)
+    }
   }
   let message = `Scan completed: ${parts.join(", ")}`
   if (!summary.autoPublicationEnabled) message += ". Automatic publication is off, so new offers wait in Review exceptions"
@@ -555,6 +564,76 @@ const REJECT_RESULT_HTTP: Record<string, { status: number; message: string }> = 
   not_found: { status: 404, message: "Candidate not found" },
   not_pending: { status: 409, message: "This candidate was reviewed already" },
   review_key_conflict: { status: 409, message: "This review was already used for another action. Reload and try again." },
+}
+
+const reprocessBody = z.object({ mode: z.enum(["pending", "rejected"]) }).strict()
+
+const REPROCESS_HTTP: Record<ReprocessResult, number> = {
+  updated: 200,
+  revalidated: 200,
+  restored: 200,
+  not_found: 404,
+  not_eligible: 409,
+  scan_unavailable: 409,
+  unchanged_rejected: 409,
+  already_reviewed_version: 409,
+  conflict: 409,
+  not_matched: 422,
+  fetch_failed: 502,
+  extraction_failed: 502,
+}
+
+export async function handleReprocessCandidate(
+  req: NextRequest,
+  id: string,
+  deps: AutomationDeps & { reprocess?: (db: Awaited<ReturnType<typeof defaultDb>>, adminId: string) => ReprocessDeps } = {},
+) {
+  const auth = await authorise(req)
+  if ("response" in auth) return auth.response
+  if (!UUID.safeParse(id).success) return json({ success: false, message: "Candidate not found" }, 404)
+  const parsed = reprocessBody.safeParse(await readJson(req))
+  if (!parsed.success) return json({ success: false, message: "Invalid reprocess request" }, 400)
+  const db = await (deps.getDb ?? defaultDb)()
+
+  let result: ReprocessOutcome
+  try {
+    result = await reprocessCandidate((deps.reprocess ?? supabaseReprocessDeps)(db, auth.adminId), {
+      candidateId: id,
+      mode: parsed.data.mode,
+    })
+  } catch (error) {
+    return dbFailure(req, "candidate reprocess", error as DbErrorLike, { unexpectedMessage: "Reprocessing failed; nothing was changed" })
+  }
+  if (result.steps.sourceFetched) {
+    await writeAudit(db, {
+      adminId: auth.adminId,
+      action: "automation.candidate_reprocessed",
+      entityType: "national_offer_candidate",
+      entityId: id,
+      changedFields: result.steps.candidateUpdated ? ["extracted", "content_hash", "automation_reasons"] : [],
+      before: { review_status: parsed.data.mode },
+      after: { result: result.result, candidate_id: result.candidateId, outstanding: result.outstanding },
+    })
+  }
+  const status = REPROCESS_HTTP[result.result]
+  return json(
+    {
+      success: status === 200,
+      result: result.result,
+      message: result.message,
+      candidate_id: result.candidateId,
+      error_code: result.errorCode,
+      outstanding: result.outstanding,
+      steps: {
+        source_fetched: result.steps.sourceFetched,
+        fresh_extraction: result.steps.freshExtraction,
+        candidate_updated: result.steps.candidateUpdated,
+        revalidated: result.steps.revalidated,
+        new_candidates: result.steps.newCandidates,
+      },
+    },
+    status,
+  )
 }
 
 export async function handleRejectCandidate(req: NextRequest, id: string, deps: AutomationDeps = {}) {

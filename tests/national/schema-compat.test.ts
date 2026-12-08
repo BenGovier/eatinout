@@ -21,6 +21,7 @@ const DYNAMIC_WRITES = new Set([
   "handlers.ts:national_automation_settings:update:...validation.values",
   "handlers.ts:national_automation_settings:update:...before",
   "manual-protection.ts:national_offers:update:changes",
+  "reprocess.ts:national_offer_candidates:update:values",
 ])
 
 type Schema = {

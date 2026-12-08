@@ -13,7 +13,14 @@ import {
   startScanRun,
 } from "./jobs"
 import { SETTINGS_ID } from "./settings"
-import { scanSource, type PipelineDeps, type ScanSource, type ScanStore, type SourceScanSummary } from "./scan-pipeline"
+import {
+  scanSource,
+  type PipelineDeps,
+  type ReprocessTarget,
+  type ScanSource,
+  type ScanStore,
+  type SourceScanSummary,
+} from "./scan-pipeline"
 import {
   autoPublishPending,
   emptySummary,
@@ -178,6 +185,23 @@ export async function runManualScan(
   )
 }
 
+/**
+ * Re-reads and re-extracts one source for a single candidate, under the normal manual-run lease, budget and
+ * dispatch checks. Automatic publication never runs here; the caller only revalidates the candidate.
+ */
+export async function runReprocessScan(
+  db: SupabaseClient,
+  adminId: string,
+  options: { sourceId: string; reprocess: ReprocessTarget },
+  overrides: ScanOverrides = {},
+): Promise<ManualScanResult> {
+  return runScan(
+    db,
+    { trigger: "manual", requestedBy: adminId, sourceId: options.sourceId, limit: 1, refresh: true, reprocess: options.reprocess },
+    overrides,
+  )
+}
+
 /** Scheduled runs process up to the configured source limit, stopping before the function time limit. */
 export async function runScheduledScan(
   db: SupabaseClient,
@@ -197,6 +221,8 @@ async function runScan(
     deadline?: number
     /** Re-extracts even when the page fingerprint matches the last successful extraction. */
     refresh?: boolean
+    /** Reprocessing one candidate: implies refresh and disables automatic publication for this run. */
+    reprocess?: ReprocessTarget
   },
   overrides: ScanOverrides,
 ): Promise<ManualScanResult> {
@@ -261,7 +287,7 @@ async function runScan(
       },
     }
     const now = overrides.now ?? (() => new Date())
-    const autoDeps = settings.data.auto_publication_enabled
+    const autoDeps = settings.data.auto_publication_enabled && !options.reprocess
       ? (overrides.autoPublish ?? supabaseAutoPublishDeps(db, { fetch, resolve: deps.resolve }))
       : null
     const automation = emptySummary()
@@ -273,8 +299,8 @@ async function runScan(
         stoppedForTime = true
         break
       }
-      const target = options.refresh ? { ...source, last_extracted_content_hash: null } : source
-      const summary = await scanSource(deps, { runId, leaseOwner, source: target })
+      const target = options.refresh || options.reprocess ? { ...source, last_extracted_content_hash: null } : source
+      const summary = await scanSource(deps, { runId, leaseOwner, source: target, reprocess: options.reprocess })
       summaries.push(summary)
       if (summary.outcome === "lease_lost") {
         finalError = "lease_lost"

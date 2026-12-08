@@ -420,7 +420,7 @@ function SourceActions({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ source_id: source.id }),
+          body: JSON.stringify({ refresh: true, source_id: source.id }),
         },
       )
       const found = result.sources.reduce((sum, s) => sum + s.candidates_new + s.candidates_changed, 0)
