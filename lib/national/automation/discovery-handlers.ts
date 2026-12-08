@@ -298,6 +298,18 @@ export async function handleScanNow(req: NextRequest, deps: AutomationDeps = {})
           candidates_changed: s.candidatesChanged,
           candidates_duplicate: s.candidatesDuplicate,
           billing_unconfirmed: s.unsettledUsageIds.length > 0,
+          image_sync: s.imageSync
+            ? {
+                images_found: s.imageSync.found,
+                images_filtered: s.imageSync.filtered,
+                unrecognised_hosts: s.imageSync.unrecognisedHosts,
+                offers_considered: s.imageSync.offersConsidered,
+                images_matched: s.imageSync.matched,
+                observations_saved: s.imageSync.observationsSaved,
+                images_downloaded: s.imageSync.downloaded,
+                stop_reason: s.imageSync.stopReason,
+              }
+            : null,
         }))
       : []
   const described = "sources" in result && result.status === "completed" ? describeScan(result) : null

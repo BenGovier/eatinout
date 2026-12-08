@@ -25,7 +25,7 @@ import {
   type ProviderConfig,
 } from "./provider-config"
 import type { DispatchResult, ReserveInput, ReserveResult, SettleResult } from "./jobs"
-import { offersFromCandidates, type ImagePage } from "./image-sync"
+import { emptyImageSyncSummary, offersFromCandidates, type ImagePage, type ImageSyncSummary } from "./image-sync"
 import type { OfferForMatching } from "./official-images"
 
 export type ScanSource = {
@@ -112,6 +112,8 @@ export type SourceScanSummary = {
   /** Reservations whose billing outcome is unknown and stay counted at their estimate. */
   unsettledUsageIds: string[]
   sourceScanId?: string | null
+  /** Official image discovery results for this scan; absent when image sync is not wired in. */
+  imageSync?: ImageSyncSummary
   /** Reprocessing only: the fresh extraction of the requested promotion, or null when the page no longer shows it. */
   reprocessMatch?: RecordExtractionInput["candidates"][number] | null
   /**
@@ -296,7 +298,7 @@ export async function scanSource(
      * when there is one, otherwise null (the sync then matches the source's live offers). Never called for a failed
      * scrape, so existing images are kept. Runs before the scan record for the same lease reason as `onCheck`.
      */
-    onImages?: (page: ImagePage, offers: OfferForMatching[] | null) => Promise<unknown>
+    onImages?: (page: ImagePage, offers: OfferForMatching[] | null) => Promise<ImageSyncSummary | void>
   },
 ): Promise<SourceScanSummary> {
   const { store, config } = deps
@@ -324,14 +326,20 @@ export async function scanSource(
         })
       }
     }
-    if (input.onImages && imagePage && partial.scanStatus !== "failed") {
-      try {
-        await input.onImages(imagePage, imageOffers)
-      } catch (error) {
-        console.error("[national-automation] official_image_sync_failed", {
-          source_id: source.id,
-          message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
-        })
+    let imageSync: ImageSyncSummary | undefined
+    if (input.onImages) {
+      if (!imagePage || partial.scanStatus === "failed") {
+        imageSync = emptyImageSyncSummary("scan_failed")
+      } else {
+        try {
+          imageSync = (await input.onImages(imagePage, imageOffers)) ?? undefined
+        } catch (error) {
+          imageSync = emptyImageSyncSummary("error")
+          console.error("[national-automation] official_image_sync_failed", {
+            source_id: source.id,
+            message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
+          })
+        }
       }
     }
     const res = await store.recordExtraction({
@@ -354,6 +362,7 @@ export async function scanSource(
       candidatesDuplicate: res.candidatesDuplicate,
       unsettledUsageIds: unsettled,
       sourceScanId: res.sourceScanId,
+      ...(imageSync ? { imageSync } : {}),
       ...(input.reprocess ? { reprocessMatch: reprocessMatch ?? null } : {}),
       ...(check ? { check } : {}),
       ...(withdrawn ? { withdrawn } : {}),
@@ -412,7 +421,7 @@ export async function scanSource(
   const normalised = normaliseContent(scraped.markdown)
   if (normalised.length < MIN_CONTENT_CHARS) return fail("content_incomplete", scraped.siteStatus)
   const excerpt = normalised.slice(0, 2000)
-  imagePage = { html: scraped.html ?? null, ogImage: scraped.ogImage ?? null, pageUrl: scraped.finalUrl ?? target.url }
+  imagePage = { html: scraped.html ?? null, rawHtml: scraped.rawHtml ?? null, ogImage: scraped.ogImage ?? null, pageUrl: scraped.finalUrl ?? target.url }
 
   // ---- Promotion terms pages (bounded) -------------------------------------------------------------
   // Each promotion's own terms link is followed, up to MAX_LINKED_TERMS_PAGES per scan under the usual budget

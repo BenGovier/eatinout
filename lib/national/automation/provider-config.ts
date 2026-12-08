@@ -15,7 +15,8 @@
 export const DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 export const FIRECRAWL_CREDITS_RESERVED_PER_SCRAPE = 5
 export const FIRECRAWL_TIMEOUT_MS = 45_000
-export const FIRECRAWL_MAX_RESPONSE_BYTES = 3_000_000
+/** Sized for markdown + main-content HTML + raw HTML in one response; a larger page fails as provider_invalid_response. */
+export const FIRECRAWL_MAX_RESPONSE_BYTES = 10_000_000
 export const OPENAI_TIMEOUT_MS = 60_000
 export const OPENAI_MAX_RESPONSE_BYTES = 1_000_000
 

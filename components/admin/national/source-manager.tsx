@@ -23,6 +23,37 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { PageHeader } from "@/components/admin/patterns/page-header"
 import { SCAN_FREQUENCIES_HOURS, type OfferSource, type SourceHealth } from "@/lib/national/automation/sources"
+
+type ScanImageSync = {
+  images_found: number
+  images_filtered: number
+  unrecognised_hosts: string[]
+  offers_considered: number
+  images_matched: number
+  observations_saved: number
+  images_downloaded: number
+  stop_reason: string | null
+}
+
+const IMAGE_STOP_REASONS: Record<string, string> = {
+  scan_failed: "the page scan failed",
+  source_unavailable: "source not available for image discovery",
+  no_page_html: "the scrape returned no page HTML",
+  no_images_found: "no images found on the page",
+  all_images_filtered: "every image was filtered out",
+  no_offers: "no promotions to match against",
+  no_matches: "no image matched a promotion",
+  error: "image discovery error",
+}
+
+function describeImageSync(s: ScanImageSync): string {
+  const parts = [
+    `Images: ${s.images_found} found, ${s.images_filtered} filtered, ${s.offers_considered} offers considered, ${s.images_matched} matched, ${s.observations_saved} observations saved, ${s.images_downloaded} downloaded`,
+  ]
+  if (s.unrecognised_hosts.length) parts.push(`unrecognised image hosts: ${s.unrecognised_hosts.join(", ")}`)
+  if (s.stop_reason) parts.push(`stopped: ${IMAGE_STOP_REASONS[s.stop_reason] ?? s.stop_reason}`)
+  return parts.join("; ")
+}
 import type { DbDiagnostic } from "@/lib/national/automation/db-diagnostics"
 import { DbDiagnosticDetails, readDiagnostic } from "@/components/admin/national/db-diagnostic-details"
 
@@ -617,7 +648,10 @@ function SourceActions({
   async function scanNow() {
     setBusy(true)
     try {
-      const result = await request<{ message: string; sources: { candidates_new: number; candidates_changed: number }[] }>(
+      const result = await request<{
+        message: string
+        sources: { candidates_new: number; candidates_changed: number; image_sync?: ScanImageSync | null }[]
+      }>(
         "/api/admin/national/automation/scan",
         {
           method: "POST",
@@ -626,7 +660,11 @@ function SourceActions({
         },
       )
       const found = result.sources.reduce((sum, s) => sum + s.candidates_new + s.candidates_changed, 0)
-      onChanged(`${result.message}: ${found} candidate${found === 1 ? "" : "s"} sent to the Approval Queue`)
+      const images = result.sources.map((s) => s.image_sync).find((s): s is ScanImageSync => Boolean(s))
+      onChanged(
+        `${result.message}: ${found} candidate${found === 1 ? "" : "s"} sent to the Approval Queue` +
+          (images ? `. ${describeImageSync(images)}` : ""),
+      )
     } catch (error) {
       onChanged(error instanceof Error ? error.message : "Scan failed")
     } finally {
