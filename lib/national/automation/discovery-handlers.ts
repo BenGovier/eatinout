@@ -408,7 +408,9 @@ export async function handleRejectCandidate(req: NextRequest, id: string, deps: 
   })
   if (isMissingTable(error)) return migrationRequired()
   if (error) return json({ success: false, message: "Rejection failed" }, 500)
-  const result = String(Array.isArray(data) ? data[0] : data)
+  // national_reject_candidate returns 'ok' on success; the API reports it as 'rejected'.
+  const raw = String(Array.isArray(data) ? data[0] : data)
+  const result = raw === "ok" ? "rejected" : raw
   if (result === "rejected") {
     const resolution = parsed.data.resolution ?? null
     await writeAudit(db, {
