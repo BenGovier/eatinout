@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react"
 import Link from "next/link"
 import useSWR from "swr"
-import { AlertCircle, Loader2, Pause, Play, Plus, ShieldCheck } from "lucide-react"
+import { AlertCircle, Loader2, Pause, Play, Plus, ScanSearch, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -394,8 +394,40 @@ function SourceActions({ source, onVerify, onChanged }: { source: SourceRow; onV
     }
   }
 
+  async function scanNow() {
+    setBusy(true)
+    try {
+      const result = await request<{ message: string; sources: { candidates_new: number; candidates_changed: number }[] }>(
+        "/api/admin/national/automation/scan",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source_id: source.id }),
+        },
+      )
+      const found = result.sources.reduce((sum, s) => sum + s.candidates_new + s.candidates_changed, 0)
+      onChanged(`${result.message}: ${found} candidate${found === 1 ? "" : "s"} sent to the Approval Queue`)
+    } catch (error) {
+      onChanged(error instanceof Error ? error.message : "Scan failed")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const scannable = source.status === "active" && Boolean(source.verified_at)
+
   return (
     <div className="flex flex-col items-stretch gap-1.5">
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={busy || !scannable}
+        title={scannable ? undefined : "Enable a verified source to scan it"}
+        onClick={scanNow}
+      >
+        {busy ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <ScanSearch className="size-4" aria-hidden="true" />}
+        Scan now
+      </Button>
       <Button variant="outline" size="sm" onClick={onVerify}>
         <ShieldCheck className="size-4" aria-hidden="true" />
         Verify
