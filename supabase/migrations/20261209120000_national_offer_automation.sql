@@ -130,7 +130,8 @@ declare
   v_brand record;
   v_candidate public.national_offer_candidates%rowtype;
   v_target record;
-  v_existing_dest record;
+  v_existing_url text;
+  v_existing_code text;
   v_dest_exists boolean := false;
   v_title text := btrim(coalesce(p_offer ->> 'title', ''));
   v_deal text := nullif(btrim(coalesce(p_offer ->> 'deal_label', '')), '');
@@ -271,38 +272,38 @@ begin
     if not v_start_confirmed and v_target.starts_at is not null then
       v_starts := v_target.starts_at;
     end if;
-    select d.destination_url, d.voucher_code into v_existing_dest
+    select d.destination_url, d.voucher_code into v_existing_url, v_existing_code
     from public.national_offer_destinations d where d.offer_id = v_offer_id for update;
     v_dest_exists := found;
   end if;
 
   -- Existing affiliate destinations always win: automation only fills values that are missing.
-  v_effective_url := case when v_dest_exists then coalesce(nullif(btrim(coalesce(v_existing_dest.destination_url, '')), ''), v_dest_url) else v_dest_url end;
-  v_effective_code := case when v_dest_exists then coalesce(nullif(btrim(coalesce(v_existing_dest.voucher_code, '')), ''), v_dest_code) else v_dest_code end;
+  v_effective_url := case when v_dest_exists then coalesce(nullif(btrim(coalesce(v_existing_url, '')), ''), v_dest_url) else v_dest_url end;
+  v_effective_code := case when v_dest_exists then coalesce(nullif(btrim(coalesce(v_existing_code, '')), ''), v_dest_code) else v_dest_code end;
   if v_image is null and v_target.offer_image_url is not null then
     v_image := v_target.offer_image_url;
   end if;
 
   -- Publication readiness (identical to the offer editor's publish checks).
-  if v_brand.status is distinct from 'active' then v_reasons := v_reasons || 'brand_not_active'; end if;
-  if nullif(btrim(coalesce(v_brand.logo_url, '')), '') is null then v_reasons := v_reasons || 'brand_logo_missing'; end if;
-  if v_deal is null then v_reasons := v_reasons || 'deal_label_missing'; end if;
-  if v_description is null then v_reasons := v_reasons || 'description_missing'; end if;
-  if v_terms is null then v_reasons := v_reasons || 'terms_missing'; end if;
-  if v_image is null then v_reasons := v_reasons || 'image_missing'; end if;
+  if v_brand.status is distinct from 'active' then v_reasons := array_append(v_reasons, 'brand_not_active'); end if;
+  if nullif(btrim(coalesce(v_brand.logo_url, '')), '') is null then v_reasons := array_append(v_reasons, 'brand_logo_missing'); end if;
+  if v_deal is null then v_reasons := array_append(v_reasons, 'deal_label_missing'); end if;
+  if v_description is null then v_reasons := array_append(v_reasons, 'description_missing'); end if;
+  if v_terms is null then v_reasons := array_append(v_reasons, 'terms_missing'); end if;
+  if v_image is null then v_reasons := array_append(v_reasons, 'image_missing'); end if;
   if v_starts is null then
-    v_reasons := v_reasons || 'start_date_missing';
+    v_reasons := array_append(v_reasons, 'start_date_missing');
   elsif v_ends is not null and v_ends <= v_starts then
-    v_reasons := v_reasons || 'expiry_before_start';
+    v_reasons := array_append(v_reasons, 'expiry_before_start');
   end if;
-  if v_ends is not null and v_ends <= now() then v_reasons := v_reasons || 'expired'; end if;
+  if v_ends is not null and v_ends <= now() then v_reasons := array_append(v_reasons, 'expired'); end if;
   if v_method is null then
-    v_reasons := v_reasons || 'redemption_method_missing';
+    v_reasons := array_append(v_reasons, 'redemption_method_missing');
   else
-    if v_method in ('link', 'link_and_code') and v_effective_url is null then v_reasons := v_reasons || 'destination_url_missing'; end if;
-    if v_method in ('code', 'link_and_code') and v_effective_code is null then v_reasons := v_reasons || 'voucher_code_missing'; end if;
+    if v_method in ('link', 'link_and_code') and v_effective_url is null then v_reasons := array_append(v_reasons, 'destination_url_missing'); end if;
+    if v_method in ('code', 'link_and_code') and v_effective_code is null then v_reasons := array_append(v_reasons, 'voucher_code_missing'); end if;
   end if;
-  if not v_publish then v_reasons := v_reasons || 'auto_publication_disabled'; end if;
+  if not v_publish then v_reasons := array_append(v_reasons, 'auto_publication_disabled'); end if;
 
   if cardinality(v_reasons) > 0 then
     -- Nothing about the offer changes. A live offer stays live; the candidate becomes an exception.
@@ -329,16 +330,16 @@ begin
     v_changed := array['title', 'deal_label', 'description', 'terms', 'starts_at', 'ends_at', 'redemption_method',
                        'offer_image_url', 'publication_status'];
   else
-    if v_target.title is distinct from v_title then v_changed := v_changed || 'title'; end if;
-    if v_target.deal_label is distinct from v_deal then v_changed := v_changed || 'deal_label'; end if;
-    if v_target.description is distinct from v_description then v_changed := v_changed || 'description'; end if;
-    if v_target.terms is distinct from v_terms then v_changed := v_changed || 'terms'; end if;
-    if v_target.starts_at is distinct from v_starts then v_changed := v_changed || 'starts_at'; end if;
-    if v_target.ends_at is distinct from v_ends then v_changed := v_changed || 'ends_at'; end if;
-    if v_target.redemption_method is distinct from v_method then v_changed := v_changed || 'redemption_method'; end if;
-    if v_target.offer_image_url is distinct from v_image then v_changed := v_changed || 'offer_image_url'; end if;
+    if v_target.title is distinct from v_title then v_changed := array_append(v_changed, 'title'); end if;
+    if v_target.deal_label is distinct from v_deal then v_changed := array_append(v_changed, 'deal_label'); end if;
+    if v_target.description is distinct from v_description then v_changed := array_append(v_changed, 'description'); end if;
+    if v_target.terms is distinct from v_terms then v_changed := array_append(v_changed, 'terms'); end if;
+    if v_target.starts_at is distinct from v_starts then v_changed := array_append(v_changed, 'starts_at'); end if;
+    if v_target.ends_at is distinct from v_ends then v_changed := array_append(v_changed, 'ends_at'); end if;
+    if v_target.redemption_method is distinct from v_method then v_changed := array_append(v_changed, 'redemption_method'); end if;
+    if v_target.offer_image_url is distinct from v_image then v_changed := array_append(v_changed, 'offer_image_url'); end if;
     v_status := coalesce(v_target.publication_status, 'draft');
-    if v_status <> 'published' then v_changed := v_changed || 'publication_status'; end if;
+    if v_status <> 'published' then v_changed := array_append(v_changed, 'publication_status'); end if;
     v_action := case
       when v_status = 'paused' then 'automation.offer_republished'
       when v_status <> 'published' then 'automation.offer_published'
@@ -362,8 +363,8 @@ begin
       insert into public.national_offer_destinations (offer_id, destination_url, voucher_code, created_by, updated_by)
       values (v_offer_id, v_dest_url, v_dest_code, c_actor, c_actor);
     end if;
-  elsif (v_existing_dest.destination_url is null and v_dest_url is not null)
-     or (v_existing_dest.voucher_code is null and v_dest_code is not null) then
+  elsif (v_existing_url is null and v_dest_url is not null)
+     or (v_existing_code is null and v_dest_code is not null) then
     update public.national_offer_destinations d
     set destination_url = coalesce(d.destination_url, v_dest_url),
         voucher_code = coalesce(d.voucher_code, v_dest_code),
