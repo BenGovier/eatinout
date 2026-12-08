@@ -1,6 +1,7 @@
 /** Why a verified candidate was not published automatically. Safe to import in client components. */
 export const AUTOMATION_REASON_TEXT: Record<string, string> = {
   auto_publication_disabled: "Automatic publication is turned off in Settings.",
+  offer_paused_requires_review: "This offer is paused, so a person needs to decide whether it should go live again.",
   possible_manual_duplicate: "This looks like an offer that was added manually, so it needs a person to decide.",
   brand_not_active: "The brand is not active.",
   brand_logo_missing: "The brand has no saved logo.",

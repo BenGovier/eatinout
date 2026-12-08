@@ -114,7 +114,7 @@ describe("national automatic publication", () => {
       title: "25% off main courses for students",
       publication_status: "published",
       offer_image_url: ARTWORK,
-      created_by: "system:national-automation",
+      created_by: null,
     })
     expect(String(offers.rows[0].deal_label)).toContain("25%")
 
@@ -124,11 +124,18 @@ describe("national automatic publication", () => {
     const candidate = await pg.query<{ review_status: string }>(`select review_status from national_offer_candidates`)
     expect(candidate.rows.map((row) => row.review_status)).not.toContain("pending")
 
-    const audit = await pg.query<{ actor_user_id: string }>(
-      `select actor_user_id from national_admin_audit_logs where entity_type = 'national_offer'`,
+    const audit = await pg.query<{ actor_user_id: string | null; after_summary: Record<string, unknown> }>(
+      `select actor_user_id, after_summary from national_admin_audit_logs where entity_type = 'national_offer'`,
     )
     expect(audit.rows.length).toBeGreaterThan(0)
-    expect(audit.rows.every((row) => row.actor_user_id === "system:national-automation")).toBe(true)
+    expect(
+      audit.rows.every(
+        (row) =>
+          row.actor_user_id === null &&
+          row.after_summary.actor_type === "system" &&
+          row.after_summary.system_actor === "system:national-automation",
+      ),
+    ).toBe(true)
 
     const second = await scan()
     if (second.status === "completed") expect(second.automation).toMatchObject({ published: 0, failed: 0 })
@@ -242,10 +249,11 @@ describe("national automatic publication protections", () => {
     expect(await status(offerId)).toBe("paused")
     expect(await status("bella-manual")).toBe("published")
 
-    const audit = await pg.query<{ actor_user_id: string }>(
-      `select actor_user_id from national_admin_audit_logs where action = 'automation.offer_expired' and entity_id = $1`,
+    const audit = await pg.query<{ actor_user_id: string | null; system_actor: string }>(
+      `select actor_user_id, after_summary ->> 'system_actor' as system_actor
+       from national_admin_audit_logs where action = 'automation.offer_expired' and entity_id = $1`,
       [offerId],
     )
-    expect(audit.rows).toEqual([{ actor_user_id: "system:national-automation" }])
+    expect(audit.rows).toEqual([{ actor_user_id: null, system_actor: "system:national-automation" }])
   }, 120_000)
 })

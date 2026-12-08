@@ -21,6 +21,28 @@
 begin;
 SET LOCAL lock_timeout = '5s';
 
+-- Preflight: system writes use NULL for foreign keys to human users.
+-- Abort the entire transaction if the live schema differs from the audited schema.
+do $$
+begin
+  if (select count(*) from information_schema.columns c
+      where c.table_schema = 'public' and c.is_nullable = 'YES'
+        and (c.table_name, c.column_name) in (
+          ('national_offers', 'created_by'), ('national_offers', 'updated_by'),
+          ('national_offer_destinations', 'created_by'), ('national_offer_destinations', 'updated_by'),
+          ('national_admin_audit_logs', 'actor_user_id'))) <> 5 then
+    raise exception 'Automation migration stopped: expected five nullable human actor columns';
+  end if;
+  if not exists (select 1 from public.national_automation_settings) then
+    raise exception 'Automation migration stopped: foundations settings missing';
+  end if;
+  if exists (select 1 from public.national_automation_settings
+             where auto_publication_enabled or auto_expiry_enabled or scheduled_scanning_enabled) then
+    raise exception 'Automation migration stopped: disable automatic publication, expiry and scheduled scanning first';
+  end if;
+end;
+$$;
+
 -- 1. Columns --------------------------------------------------------------------------------------
 alter table public.national_offer_sources
   add column if not exists image_reuse_authorised boolean not null default false;
@@ -126,6 +148,7 @@ as $$
 declare
   c_actor constant text := 'system:national-automation';
   v_settings record;
+  v_trigger_type text;
   v_source record;
   v_brand record;
   v_candidate public.national_offer_candidates%rowtype;
@@ -163,19 +186,31 @@ begin
 
   perform set_config('national.automation_actor', 'on', true);
 
-  perform 1 from public.national_scan_runs r
-  where r.id = p_run_id and r.lease_owner = p_lease_owner and r.status = 'running';
+  -- Lock settings before the run and source, matching the foundations lock order.
+  select s.auto_publication_enabled, s.manual_scanning_enabled, s.scheduled_scanning_enabled,
+         s.ai_extraction_enabled into v_settings
+  from public.national_automation_settings s
+  where s.id = '00000000-0000-0000-0000-000000000001'::uuid for share;
   if not found then
     return query select 'run_not_active'::text, null::text, false, false, '[]'::jsonb;
     return;
   end if;
 
-  select s.auto_publication_enabled into v_settings
-  from public.national_automation_settings s where s.id = '00000000-0000-0000-0000-000000000001'::uuid;
-  v_publish := coalesce(p_publish, false) and coalesce(v_settings.auto_publication_enabled, false);
+  select r.trigger_type into v_trigger_type from public.national_scan_runs r
+  where r.id = p_run_id and r.lease_owner = p_lease_owner and r.status = 'running'
+    and r.lease_expires_at > clock_timestamp() for update;
+  if not found then
+    return query select 'run_not_active'::text, null::text, false, false, '[]'::jsonb;
+    return;
+  end if;
+
+  v_publish := coalesce(p_publish, false) and v_settings.auto_publication_enabled
+    and v_settings.ai_extraction_enabled
+    and ((v_trigger_type = 'manual' and v_settings.manual_scanning_enabled)
+      or (v_trigger_type = 'scheduled' and v_settings.scheduled_scanning_enabled));
 
   select s.id, s.brand_id, s.status, s.permission_verified, s.terms_verified, s.verified_at into v_source
-  from public.national_offer_sources s where s.id = p_source_id;
+  from public.national_offer_sources s where s.id = p_source_id for share;
   if not found or v_source.status <> 'active' or not v_source.permission_verified or not v_source.terms_verified
      or v_source.verified_at is null then
     return query select 'source_not_verified'::text, null::text, false, false, '[]'::jsonb;
@@ -268,6 +303,10 @@ begin
       return;
     end if;
     v_offer_id := v_target.id::text;
+    -- Until pause provenance is tracked reliably, all paused offers require human review.
+    if v_target.publication_status = 'paused' then
+      v_reasons := array_append(v_reasons, 'offer_paused_requires_review');
+    end if;
     -- A live offer keeps its original catalogue availability date when the promotion start is unconfirmed.
     if not v_start_confirmed and v_target.starts_at is not null then
       v_starts := v_target.starts_at;
@@ -323,7 +362,7 @@ begin
        publication_status, origin, source_id, offer_key, last_verified_at, created_by, updated_by)
     values
       (v_source.brand_id, v_title, v_deal, v_description, v_terms, v_starts, v_ends, v_method, v_image,
-       'published', 'automation', p_source_id, p_offer_key, now(), c_actor, c_actor)
+       'published', 'automation', p_source_id, p_offer_key, now(), NULL, NULL)
     returning id::text into v_offer_id;
     v_created := true;
     v_action := 'automation.offer_published';
@@ -350,7 +389,7 @@ begin
     set title = v_title, deal_label = v_deal, description = v_description, terms = v_terms, starts_at = v_starts,
         ends_at = v_ends, redemption_method = v_method, offer_image_url = v_image, publication_status = 'published',
         source_id = p_source_id, last_verified_at = now(),
-        updated_by = case when v_action is null then o.updated_by else c_actor end,
+        updated_by = case when v_action is null then o.updated_by else NULL end,
         updated_at = case when v_action is null then o.updated_at else now() end
     where o.id::text = v_offer_id and o.origin = 'automation';
     if not found then
@@ -361,14 +400,14 @@ begin
   if not v_dest_exists then
     if v_dest_url is not null or v_dest_code is not null then
       insert into public.national_offer_destinations (offer_id, destination_url, voucher_code, created_by, updated_by)
-      values (v_offer_id, v_dest_url, v_dest_code, c_actor, c_actor);
+      values (v_offer_id, v_dest_url, v_dest_code, NULL, NULL);
     end if;
   elsif (v_existing_url is null and v_dest_url is not null)
      or (v_existing_code is null and v_dest_code is not null) then
     update public.national_offer_destinations d
     set destination_url = coalesce(d.destination_url, v_dest_url),
         voucher_code = coalesce(d.voucher_code, v_dest_code),
-        updated_by = c_actor, updated_at = now()
+        updated_by = NULL, updated_at = now()
     where d.offer_id = v_offer_id;
   end if;
 
@@ -384,11 +423,12 @@ begin
     insert into public.national_admin_audit_logs
       (actor_user_id, action, entity_type, entity_id, changed_fields, before_summary, after_summary)
     values (
-      c_actor, v_action, 'national_offer', v_offer_id, v_changed,
+      NULL, v_action, 'national_offer', v_offer_id, v_changed,
       case when v_created then null else jsonb_build_object(
         'publication_status', v_target.publication_status, 'deal_label', v_target.deal_label,
         'ends_at', v_target.ends_at) end,
       jsonb_build_object(
+        'actor_type', 'system', 'system_actor', c_actor,
         'brand_id', v_source.brand_id, 'source_id', p_source_id, 'candidate_id', p_candidate_id,
         'scan_run_id', p_run_id, 'publication_status', 'published', 'title', v_title, 'deal_label', v_deal,
         'starts_at', v_starts, 'ends_at', v_ends, 'promotion_start_confirmed', v_start_confirmed,
@@ -435,7 +475,7 @@ declare
   v_row record;
 begin
   select s.auto_expiry_enabled into v_enabled
-  from public.national_automation_settings s where s.id = '00000000-0000-0000-0000-000000000001'::uuid;
+  from public.national_automation_settings s where s.id = '00000000-0000-0000-0000-000000000001'::uuid for share;
   if not coalesce(v_enabled, false) then
     return;
   end if;
@@ -448,13 +488,14 @@ begin
     for update skip locked
   loop
     update public.national_offers o
-    set publication_status = 'paused', updated_by = 'system:national-automation', updated_at = now()
+    set publication_status = 'paused', updated_by = NULL, updated_at = now()
     where o.id::text = v_row.id and o.origin = 'automation' and o.publication_status = 'published';
     insert into public.national_admin_audit_logs
       (actor_user_id, action, entity_type, entity_id, changed_fields, before_summary, after_summary)
-    values ('system:national-automation', 'automation.offer_expired', 'national_offer', v_row.id,
+    values (NULL, 'automation.offer_expired', 'national_offer', v_row.id,
             array['publication_status'], jsonb_build_object('publication_status', 'published'),
-            jsonb_build_object('publication_status', 'paused', 'brand_id', v_row.brand_id, 'ends_at', v_row.ends_at));
+            jsonb_build_object('actor_type', 'system', 'system_actor', 'system:national-automation',
+                               'publication_status', 'paused', 'brand_id', v_row.brand_id, 'ends_at', v_row.ends_at));
     offer_id := v_row.id;
     return next;
   end loop;
@@ -462,7 +503,7 @@ end;
 $$;
 
 -- 6. Access control -------------------------------------------------------------------------------
-revoke all on table public.national_automation_images from public, anon, authenticated;
+revoke all on table public.national_automation_images from public, anon, authenticated, service_role;
 grant select, insert on table public.national_automation_images to service_role;
 
 revoke all on function public.national_automation_register_image(text, text, text, text, text, text, integer, integer, integer)
@@ -479,4 +520,5 @@ grant execute on function public.national_automation_apply_offer(uuid, text, uui
 grant execute on function public.national_automation_mark_verified(uuid, text[]) to service_role;
 grant execute on function public.national_automation_expire_offers(integer) to service_role;
 
+notify pgrst, 'reload schema';
 commit;
