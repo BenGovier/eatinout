@@ -276,11 +276,17 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
   const [endsAt, setEndsAt] = useState(toDateInput(x.ends_on ?? x.previous_ends_on ?? x.ends_at))
   const initialMethod = ["link", "code", "link_and_code"].includes(text(x.redemption_method)) ? text(x.redemption_method) : "link"
   const [method, setMethod] = useState(initialMethod)
-  const [destinationUrl, setDestinationUrl] = useState(text(x.destination_url))
+  // Extraction stores the link as `redemption_url`. Like automatic publication, a link offer without its own link
+  // redeems on the official source page.
+  const needsLink = initialMethod === "link" || initialMethod === "link_and_code"
+  const sourcePageUrl = candidate.source?.url && /^https:\/\//i.test(candidate.source.url) ? candidate.source.url : ""
+  const initialDestinationUrl = text(x.redemption_url) || text(x.destination_url) || (needsLink ? sourcePageUrl : "")
+  const [destinationUrl, setDestinationUrl] = useState(initialDestinationUrl)
   const [voucherCode, setVoucherCode] = useState(text(x.voucher_code))
-  const [includeDestination, setIncludeDestination] = useState(Boolean(text(x.destination_url) || text(x.voucher_code)))
+  const [includeDestination, setIncludeDestination] = useState(Boolean(initialDestinationUrl || text(x.voucher_code)))
   const [replaceDestination, setReplaceDestination] = useState(false)
-  const [image, setImage] = useState<string>("none")
+  const preparedArtwork = storedArtworkUrl(candidate.automation_reasons)
+  const [image, setImage] = useState<string>(preparedArtwork && images.includes(preparedArtwork) ? preparedArtwork : "none")
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [note, setNote] = useState("")
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -634,7 +640,7 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
               <SelectItem value="none">No image (add one before publishing)</SelectItem>
               {images.map((url) => (
                 <SelectItem key={url} value={url}>
-                  {url.split("/").pop()}
+                  {url === preparedArtwork ? `Prepared artwork (${url.split("/").pop()})` : url.split("/").pop()}
                 </SelectItem>
               ))}
             </SelectContent>
