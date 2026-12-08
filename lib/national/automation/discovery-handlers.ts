@@ -9,6 +9,7 @@ import {
   writeAudit,
   type AutomationDeps,
 } from "./handlers"
+import { storedArtworkUrl } from "./automation-reasons"
 import { buildDbDiagnostic, logDbDiagnostic, type DbErrorLike } from "./db-diagnostics"
 import { runManualScan, type ManualScanResult } from "./discovery"
 import { automationMasterSwitchOn } from "./jobs"
@@ -386,7 +387,7 @@ export async function handleGetCandidate(req: NextRequest, id: string, deps: Aut
   if (error) return dbFailure(req, "national_offer_candidates", error, { unexpectedMessage: "Failed to load candidate" })
   if (!data) return json({ success: false, message: "Candidate not found" }, 404)
 
-  const candidate = data as { brand_id: string; offer_key: string; matched_offer_id: string | null }
+  const candidate = data as { brand_id: string; offer_key: string; matched_offer_id: string | null; automation_reasons: unknown }
   const [existing, images] = await Promise.all([
     db
       .from("national_offers")
@@ -405,7 +406,14 @@ export async function handleGetCandidate(req: NextRequest, id: string, deps: Aut
       .not("offer_image_url", "is", null)
       .limit(50),
   ])
-  const imageOptions = [...new Set(((images.data ?? []) as { offer_image_url: string }[]).map((r) => r.offer_image_url))]
+  // Artwork the automation prepared for this candidate is listed first so the form can preselect it.
+  const artworkUrl = storedArtworkUrl(candidate.automation_reasons)
+  const imageOptions = [
+    ...new Set([
+      ...(artworkUrl ? [artworkUrl] : []),
+      ...((images.data ?? []) as { offer_image_url: string }[]).map((r) => r.offer_image_url),
+    ]),
+  ]
   const related = ((existing.data ?? []) as Record<string, unknown>[]).map(({ publication_status, ...rest }) => ({
     ...rest,
     status: publication_status,
@@ -481,6 +489,9 @@ const APPROVE_RESULT_HTTP: Record<string, { status: number; message: string }> =
   destination_protected: { status: 409, message: "This would replace existing redemption details. Confirm replacement to continue." },
   brand_unavailable: { status: 409, message: "The brand is missing or archived" },
   invalid_image: { status: 422, message: "Choose an image already used by this brand" },
+  image_not_approved: { status: 422, message: "This image is not approved for this brand. Choose another image or No image." },
+  invalid_dates: { status: 422, message: "The expiry must be later than the start date" },
+  offer_expired: { status: 422, message: "This offer's expiry date has already passed" },
 }
 
 function approveResponse(result: string, offerId: string | null, created: boolean) {
@@ -499,6 +510,21 @@ export async function handleApproveCandidate(req: NextRequest, id: string, deps:
     return json({ success: false, message: "Check the highlighted fields", errors }, 400)
   }
   const body = parsed.data
+  // Same date rules as automatic publication: dates are optional, a missing start means "starts now", and a
+  // known expiry that has already passed is refused.
+  const now = new Date()
+  if (body.offer.ends_at && Date.parse(body.offer.ends_at) <= now.getTime()) {
+    return json(
+      {
+        success: false,
+        result: "offer_expired",
+        message: APPROVE_RESULT_HTTP.offer_expired.message,
+        errors: { "offer.ends_at": "This date has already passed" },
+      },
+      422,
+    )
+  }
+  const startsAt = body.offer.starts_at ?? now.toISOString()
   const db = await (deps.getDb ?? defaultDb)()
 
   const { data, error } = await db.rpc("national_approve_candidate", {
@@ -511,7 +537,7 @@ export async function handleApproveCandidate(req: NextRequest, id: string, deps:
       deal_label: body.offer.deal_label ?? null,
       description: body.offer.description ?? null,
       terms: body.offer.terms ?? null,
-      starts_at: body.offer.starts_at ?? null,
+      starts_at: startsAt,
       ends_at: body.offer.ends_at ?? null,
       redemption_method: body.offer.redemption_method,
       offer_image_url: body.offer.offer_image_url ?? null,
