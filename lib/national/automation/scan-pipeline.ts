@@ -25,6 +25,8 @@ import {
   type ProviderConfig,
 } from "./provider-config"
 import type { DispatchResult, ReserveInput, ReserveResult, SettleResult } from "./jobs"
+import { offersFromCandidates, type ImagePage } from "./image-sync"
+import type { OfferForMatching } from "./official-images"
 
 export type ScanSource = {
   id: string
@@ -289,12 +291,20 @@ export async function scanSource(
      * scan record releases the source lease that the lifecycle check requires. Returns offers paused as withdrawn.
      */
     onCheck?: (check: LifecycleCheck) => Promise<number>
+    /**
+     * Official image sync for a successfully scraped page, changed or unchanged. `offers` is the fresh extraction
+     * when there is one, otherwise null (the sync then matches the source's live offers). Never called for a failed
+     * scrape, so existing images are kept. Runs before the scan record for the same lease reason as `onCheck`.
+     */
+    onImages?: (page: ImagePage, offers: OfferForMatching[] | null) => Promise<unknown>
   },
 ): Promise<SourceScanSummary> {
   const { store, config } = deps
   const { runId, leaseOwner, source } = input
   const unsettled: string[] = []
   const expected = { url: source.url, allowed_host: source.allowed_host, brand_id: source.brand_id, verified_at: source.verified_at }
+  let imagePage: ImagePage | null = null
+  let imageOffers: OfferForMatching[] | null = null
 
   const record = async (
     partial: Omit<RecordExtractionInput, "runId" | "leaseOwner" | "sourceId" | "expected" | "candidates"> & {
@@ -309,6 +319,16 @@ export async function scanSource(
         withdrawn = await input.onCheck(check)
       } catch (error) {
         console.error("[national-automation] lifecycle_check_failed", {
+          source_id: source.id,
+          message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
+        })
+      }
+    }
+    if (input.onImages && imagePage && partial.scanStatus !== "failed") {
+      try {
+        await input.onImages(imagePage, imageOffers)
+      } catch (error) {
+        console.error("[national-automation] official_image_sync_failed", {
           source_id: source.id,
           message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
         })
@@ -392,6 +412,7 @@ export async function scanSource(
   const normalised = normaliseContent(scraped.markdown)
   if (normalised.length < MIN_CONTENT_CHARS) return fail("content_incomplete", scraped.siteStatus)
   const excerpt = normalised.slice(0, 2000)
+  imagePage = { html: scraped.html ?? null, ogImage: scraped.ogImage ?? null, pageUrl: scraped.finalUrl ?? target.url }
 
   // ---- Promotion terms pages (bounded) -------------------------------------------------------------
   // Each promotion's own terms link is followed, up to MAX_LINKED_TERMS_PAGES per scan under the usual budget
@@ -530,6 +551,7 @@ export async function scanSource(
   const match = reprocessTarget
     ? (candidates.find((candidate) => candidate.offer_key === reprocessTarget.offerKey) ?? null)
     : null
+  imageOffers = offersFromCandidates(candidates)
   const holdBack = Boolean(
     reprocessTarget && match && reprocessTarget.mode === "pending" && match.content_hash !== reprocessTarget.contentHash,
   )

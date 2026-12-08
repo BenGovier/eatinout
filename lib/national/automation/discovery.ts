@@ -13,6 +13,8 @@ import {
   startScanRun,
 } from "./jobs"
 import { SETTINGS_ID } from "./settings"
+import { supabaseImageSyncStore, syncOfficialImages, type ImagePage, type ImageSyncStore } from "./image-sync"
+import type { OfferForMatching } from "./official-images"
 import {
   scanSource,
   type PipelineDeps,
@@ -175,6 +177,7 @@ export type ManualScanResult =
 
 export type ScanOverrides = Partial<Omit<PipelineDeps, "store" | "limits" | "config">> & {
   autoPublish?: AutoPublishDeps
+  images?: ImageSyncStore
   now?: () => Date
 }
 
@@ -384,6 +387,7 @@ async function runScan(
       if (error) throw new Error(`live offers unavailable: ${error.message}`)
       for (const row of (data ?? []) as { source_id: string | null }[]) if (row.source_id) monitoredSourceIds.add(row.source_id)
     }
+    const imageStore = overrides.images ?? supabaseImageSyncStore(db, { fetch, resolve: deps.resolve })
     const automation = emptySummary()
     const summaries: SourceScanSummary[] = []
     let stoppedForTime = false
@@ -401,7 +405,16 @@ async function runScan(
         lifecycleMonitoring && !options.reprocess
           ? (check: LifecycleCheck) => recordLifecycleCheck(db, { runId, leaseOwner, sourceId: source.id, check })
           : undefined
-      const summary = await scanSource(deps, { runId, leaseOwner, source: target, reprocess: options.reprocess, onCheck })
+      const onImages = (page: ImagePage, offers: OfferForMatching[] | null) =>
+        syncOfficialImages(imageStore, { sourceId: source.id, page, offers })
+      const summary = await scanSource(deps, {
+        runId,
+        leaseOwner,
+        source: target,
+        reprocess: options.reprocess,
+        onCheck,
+        onImages,
+      })
       summaries.push(summary)
       withdrawn += summary.withdrawn ?? 0
       if (summary.outcome === "lease_lost") {

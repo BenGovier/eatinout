@@ -236,7 +236,7 @@ function storageBucket() {
   return (process.env.SUPABASE_STORAGE_BUCKET || "eatinout-staging-storage").trim()
 }
 
-export type StoredImage = { url: string; created: boolean }
+export type StoredImage = { url: string; created: boolean; id?: string }
 
 /**
  * Stores an image under a content-addressed path and registers it. Re-storing identical content is a no-op that
@@ -244,18 +244,38 @@ export type StoredImage = { url: string; created: boolean }
  */
 export async function storeAutomationImage(
   db: SupabaseClient,
-  input: { brandId: string; kind: "generated_artwork" | "authorised_source"; image: PreparedImage; sourceUrl: string | null },
+  input: {
+    brandId: string
+    kind: "generated_artwork" | "authorised_source"
+    image: PreparedImage
+    sourceUrl: string | null
+    /** Lightweight mobile variant, stored beside the main image. */
+    small?: PreparedImage
+  },
 ): Promise<StoredImage> {
   const { data: existing, error: lookupError } = await db
     .from("national_automation_images")
-    .select("public_url")
+    .select("id, public_url")
     .eq("brand_id", input.brandId)
     .eq("content_sha256", input.image.sha256)
-    .maybeSingle<{ public_url: string }>()
+    .maybeSingle<{ id: string; public_url: string }>()
   if (lookupError) throw new Error(`automation image lookup failed: ${lookupError.message}`)
-  if (existing) return { url: existing.public_url, created: false }
+  if (existing) return { url: existing.public_url, created: false, id: existing.id }
 
   const bucket = storageBucket()
+  let smallPublicUrl: string | null = null
+  if (input.small) {
+    const smallPath = `${STORAGE_PREFIX}/${input.brandId}/${input.image.sha256}-sm.webp`
+    const { error: smallError } = await db.storage.from(bucket).upload(smallPath, input.small.buffer, {
+      contentType: "image/webp",
+      cacheControl: "31536000",
+      upsert: false,
+    })
+    if (smallError && !/exists|duplicate/i.test(smallError.message)) {
+      throw new Error(`automation image upload failed: ${smallError.message}`)
+    }
+    smallPublicUrl = db.storage.from(bucket).getPublicUrl(smallPath).data.publicUrl
+  }
   const path = `${STORAGE_PREFIX}/${input.brandId}/${input.image.sha256}.webp`
   const { error: uploadError } = await db.storage.from(bucket).upload(path, input.image.buffer, {
     contentType: "image/webp",
@@ -279,9 +299,10 @@ export async function storeAutomationImage(
     p_width: input.image.width,
     p_height: input.image.height,
     p_bytes: input.image.bytes,
+    p_small_public_url: smallPublicUrl ?? null,
   })
   if (error) throw new Error(`automation image registration failed: ${error.message}`)
-  const row = (Array.isArray(data) ? data[0] : data) as { public_url: string; created: boolean } | null
+  const row = (Array.isArray(data) ? data[0] : data) as { image_id?: string; public_url: string; created: boolean } | null
   if (!row?.public_url) throw new Error("automation image registration returned no row")
-  return { url: row.public_url, created: row.created }
+  return { url: row.public_url, created: row.created, id: row.image_id }
 }
