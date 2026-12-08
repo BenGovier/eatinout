@@ -321,6 +321,7 @@ const MIGRATIONS = [
   "20261209120000_national_offer_automation.sql",
   "20261210120000_national_offer_lifecycle.sql",
   "20261211120000_national_approval_optional_dates.sql",
+  "20261212120000_national_official_images.sql",
 ]
 
 export async function createDatabase(seed: string) {

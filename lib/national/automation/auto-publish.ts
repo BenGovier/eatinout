@@ -1,17 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type { VerifiedCandidate } from "./extraction"
-import { storedArtworkUrl } from "./automation-reasons"
 import { assessDates } from "./date-readiness"
-import {
-  downloadApprovedImage,
-  fetchOwnStorageImage,
-  findImageCandidates,
-  optimiseToWebp,
-  prepareLogoPng,
-  renderArtworkPng,
-  storeAutomationImage,
-  type DownloadDeps,
-} from "./images"
+import type { DownloadDeps } from "./images"
 
 export const AUTOMATION_ACTOR = "system:national-automation"
 
@@ -77,7 +67,7 @@ export type AutoPublishDeps = {
     destination: DestinationPayload
     publish: boolean
   }): Promise<ApplyResult>
-  prepareImage(input: { brand: AutomationBrand; source: AutomationSource; offer: OfferPayload; markdown: string | null }): Promise<string | null>
+  prepareImage(input: { brand: AutomationBrand; source: AutomationSource; offer: OfferPayload; offerKey: string }): Promise<string | null>
 }
 
 /** A London calendar date at a London wall-clock time, as an ISO instant. */
@@ -188,12 +178,11 @@ export async function autoPublishPending(
       })
       if (candidate.matched_offer_id) blockers.unshift("possible_manual_duplicate")
 
-      // Artwork is prepared even when the offer is held back, so the administrator sees it in the Approval Queue.
-      // A previously prepared image for the same content is reused rather than rendered again.
-      const imageUrl =
-        storedArtworkUrl(candidate.automation_reasons) ??
-        (await deps.prepareImage({ brand: ctx.brand, source: ctx.source, offer, markdown: ctx.markdown }).catch(() => null))
-      if (!imageUrl) blockers.push("image_failed")
+      // An image is optional. The official artwork is used only when the source authorises reuse and the scan matched
+      // it to this promotion; it is looked up even when the offer is held back, so the Approval Queue preselects it.
+      const imageUrl = await deps
+        .prepareImage({ brand: ctx.brand, source: ctx.source, offer, offerKey: candidate.offer_key })
+        .catch(() => null)
       if (!ctx.publish) blockers.push("auto_publication_disabled")
       if (blockers.length > 0) {
         await deps.flag(candidate, blockers, imageUrl)
@@ -243,47 +232,36 @@ export async function autoPublishPending(
 }
 
 /**
- * Prefers an image from the source page when an administrator has authorised reuse for that source; otherwise
- * generates original EatinOut artwork from the verified deal and the brand's saved logo.
+ * The official image for a promotion: the stored copy of the artwork the latest scan matched to it on the source
+ * page. Returned only while an administrator authorises image reuse for that source; otherwise the offer is shown
+ * with the plain card. Artwork is never generated.
  */
 export async function prepareOfferImage(
   db: SupabaseClient,
-  input: { brand: AutomationBrand; source: AutomationSource; offer: OfferPayload; markdown: string | null },
-  deps: DownloadDeps & { renderArtwork?: typeof renderArtworkPng },
+  input: { source: AutomationSource; offerKey: string },
 ): Promise<string | null> {
-  if (input.source.image_reuse_authorised && input.markdown) {
-    for (const candidate of findImageCandidates(input.markdown, input.source.allowed_host, input.offer.title)) {
-      const downloaded = await downloadApprovedImage(candidate.url, input.source.allowed_host, deps)
-      if (!downloaded) continue
-      const prepared = await optimiseToWebp(downloaded).catch(() => null)
-      if (!prepared) continue
-      const stored = await storeAutomationImage(db, {
-        brandId: input.brand.id,
-        kind: "authorised_source",
-        image: prepared,
-        sourceUrl: candidate.url,
-      })
-      return stored.url
-    }
-  }
-
-  const logoBuffer = input.brand.logo_url ? await fetchOwnStorageImage(input.brand.logo_url, deps.fetch) : null
-  const logoPng = logoBuffer ? await prepareLogoPng(logoBuffer).catch(() => null) : null
-  const render = deps.renderArtwork ?? renderArtworkPng
-  const png = await render({
-    brandName: input.brand.name,
-    dealLabel: input.offer.deal_label ?? input.offer.title,
-    headline: input.offer.title,
-    logoPng,
-  })
-  const prepared = await optimiseToWebp(png)
-  const stored = await storeAutomationImage(db, {
-    brandId: input.brand.id,
-    kind: "generated_artwork",
-    image: prepared,
-    sourceUrl: null,
-  })
-  return stored.url
+  if (!input.source.image_reuse_authorised) return null
+  const { data: observation, error } = await db
+    .from("national_offer_image_observations")
+    .select("image_id")
+    .eq("source_id", input.source.id)
+    .eq("offer_key", input.offerKey)
+    .is("superseded_at", null)
+    .not("image_id", "is", null)
+    .order("last_seen_at", { ascending: false })
+    .limit(1)
+    .maybeSingle<{ image_id: string }>()
+  if (error) throw new Error(`official image lookup failed: ${error.message}`)
+  if (!observation) return null
+  const { data: image, error: imageError } = await db
+    .from("national_automation_images")
+    .select("public_url")
+    .eq("id", observation.image_id)
+    .eq("brand_id", input.source.brand_id)
+    .eq("kind", "authorised_source")
+    .maybeSingle<{ public_url: string }>()
+  if (imageError) throw new Error(`official image lookup failed: ${imageError.message}`)
+  return image?.public_url ?? null
 }
 
 export function supabaseAutoPublishDeps(
@@ -337,6 +315,6 @@ export function supabaseAutoPublishDeps(
         reasons: Array.isArray(row.reasons) ? (row.reasons as string[]) : [],
       }
     },
-    prepareImage: (input) => prepareOfferImage(db, input, downloads),
+    prepareImage: ({ source, offerKey }) => prepareOfferImage(db, { source, offerKey }),
   }
 }

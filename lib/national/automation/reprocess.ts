@@ -1,6 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { buildOfferPayload, prepareOfferImage, type AutomationBrand, type AutomationSource, type OfferPayload } from "./auto-publish"
-import { storedArtworkUrl } from "./automation-reasons"
 import { datesOptional, type LifecycleSettings } from "./date-readiness"
 import { runReprocessScan, type ManualScanResult } from "./discovery"
 import type { ReprocessTarget, SourceScanSummary } from "./scan-pipeline"
@@ -79,7 +78,7 @@ export type ReprocessStore = {
    */
   updatePending(id: string, expectedHash: string, values: CandidateUpdate): Promise<"ok" | "conflict" | "duplicate_version">
   findPending(brandId: string, offerKey: string, contentHash: string): Promise<{ id: string } | null>
-  prepareImage(input: { brand: AutomationBrand; source: AutomationSource; offer: OfferPayload }): Promise<string | null>
+  prepareImage(input: { brand: AutomationBrand; source: AutomationSource; offer: OfferPayload; offerKey: string }): Promise<string | null>
 }
 
 export type ReprocessDeps = {
@@ -185,10 +184,10 @@ export async function reprocessCandidate(deps: ReprocessDeps, input: { candidate
     lifecycleMonitoring: datesOptional(settings),
   })
   if (candidate.matched_offer_id) blockers.unshift("possible_manual_duplicate")
-  const imageUrl =
-    (!contentChanged ? storedArtworkUrl(candidate.automation_reasons) : null) ??
-    (await deps.store.prepareImage({ brand, source, offer }).catch(() => null))
-  if (!imageUrl) blockers.push("image_failed")
+  // Same image rule as automatic publication: official artwork only when authorised and matched; otherwise none.
+  const imageUrl = await deps.store
+    .prepareImage({ brand, source, offer, offerKey: candidate.offer_key })
+    .catch(() => null)
   if (!settings.auto_publication_enabled) blockers.push("auto_publication_disabled")
 
   const outstanding = [...new Set(blockers)]
@@ -262,7 +261,6 @@ const REPROCESS_COLUMNS = "id, brand_id, source_id, offer_key, content_hash, rev
 
 /** Production wiring: service-role reads, one conditional UPDATE per write, and the normal manual scan run. */
 export function supabaseReprocessDeps(db: SupabaseClient, adminId: string): ReprocessDeps {
-  const fetchDeps = { fetch, resolve: defaultResolver }
   return {
     scan: (sourceId, reprocess) => runReprocessScan(db, adminId, { sourceId, reprocess }),
     store: {
@@ -324,7 +322,7 @@ export function supabaseReprocessDeps(db: SupabaseClient, adminId: string): Repr
         if (error) throw new Error(`restored candidate lookup failed: ${error.message}`)
         return data ?? null
       },
-      prepareImage: ({ brand, source, offer }) => prepareOfferImage(db, { brand, source, offer, markdown: null }, fetchDeps),
+      prepareImage: ({ source, offerKey }) => prepareOfferImage(db, { source, offerKey }),
     },
   }
 }

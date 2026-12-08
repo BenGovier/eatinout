@@ -11,6 +11,7 @@ const rollback = read("scripts/20261209120000_national_offer_automation_rollback
 const verify = read("scripts/20261209120000_national_offer_automation_verify.sql")
 const lifecycleMigration = read("migrations/20261210120000_national_offer_lifecycle.sql")
 const lifecycleRollback = read("scripts/20261210120000_national_offer_lifecycle_rollback.sql")
+const officialImagesRollback = read("scripts/20261212120000_national_official_images_rollback.sql")
 
 type CheckRow = { check_name: string; ok: boolean }
 
@@ -27,7 +28,8 @@ describe("national offer automation migration scripts", () => {
     expect(installed.length).toBeGreaterThan(0)
     expect(installed.filter((row) => !row.ok)).toEqual([])
 
-    // The lifecycle migration builds on this one, so it is rolled back first.
+    // Later migrations build on this one, so they are rolled back first, newest first.
+    await pg.exec(officialImagesRollback)
     await pg.exec(lifecycleRollback)
     await pg.exec(rollback)
 

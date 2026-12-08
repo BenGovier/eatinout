@@ -149,11 +149,11 @@ beforeAll(async () => {
   `)
   const { error } = await db.rpc("national_automation_register_image", {
     p_brand_id: "pe",
-    p_kind: "generated_artwork",
+    p_kind: "authorised_source",
     p_content_sha256: "c".repeat(64),
     p_storage_path: "national/pizzaexpress/artwork.webp",
     p_public_url: ARTWORK,
-    p_source_url: null,
+    p_source_url: "https://www.pizzaexpress.com/images/festive-lunch.jpg",
     p_width: 1280,
     p_height: 720,
     p_bytes: 98_000,

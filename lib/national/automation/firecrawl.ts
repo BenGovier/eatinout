@@ -10,7 +10,18 @@ import { FIRECRAWL_MAX_RESPONSE_BYTES, FIRECRAWL_TIMEOUT_MS, readBounded } from 
  *                reservation stays counted at its estimate until the real charge is reconciled.
  */
 export type ScrapeOutcome =
-  | { kind: "ok"; credits: number; markdown: string; finalUrl: string | null; siteStatus: number | null; title: string | null }
+  | {
+      kind: "ok"
+      credits: number
+      markdown: string
+      finalUrl: string | null
+      siteStatus: number | null
+      title: string | null
+      /** Main-content HTML, used only for official image discovery. Optional so older fixtures stay valid. */
+      html?: string | null
+      /** The page's own og:image share image, when declared. */
+      ogImage?: string | null
+    }
   | { kind: "not_charged"; code: "provider_auth"; httpStatus: 401 }
   | {
       kind: "unknown"
@@ -23,8 +34,10 @@ export type ScrapeFn = (input: { url: string; apiKey: string; signal?: AbortSign
 const ENDPOINT = "https://api.firecrawl.dev/v2/scrape"
 
 /**
- * Basic single-page scrape: markdown only, main content only, no crawling, no JSON/AI extraction, no PDF
- * parsing, fresh fetch. Our own fetch with one attempt and a hard timeout; there are no SDK retries.
+ * Basic single-page scrape: markdown plus main-content HTML, main content only, no crawling, no JSON/AI extraction,
+ * no PDF parsing, fresh fetch. Both formats are base formats in the same request (no extra credits). The HTML is
+ * used only to find official promotional images; extraction and change detection still read the markdown alone.
+ * Our own fetch with one attempt and a hard timeout; there are no SDK retries.
  */
 export const firecrawlScrape: ScrapeFn = async ({ url, apiKey, signal }) => {
   const controller = new AbortController()
@@ -37,7 +50,7 @@ export const firecrawlScrape: ScrapeFn = async ({ url, apiKey, signal }) => {
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         url,
-        formats: ["markdown"],
+        formats: ["markdown", "html"],
         onlyMainContent: true,
         maxAge: 0,
         storeInCache: false,
@@ -95,5 +108,12 @@ export async function interpretFirecrawlResponse(res: Response): Promise<ScrapeO
     finalUrl,
     siteStatus: Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599 ? statusCode : null,
     title: typeof metadata.title === "string" ? metadata.title.slice(0, 300) : null,
+    html: typeof data.html === "string" ? data.html : null,
+    ogImage: firstString(metadata.ogImage) ?? firstString(metadata["og:image"]),
   }
+}
+
+function firstString(value: unknown): string | null {
+  const first = Array.isArray(value) ? value[0] : value
+  return typeof first === "string" && first.trim() && first.length <= 2000 ? first.trim() : null
 }
