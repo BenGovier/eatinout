@@ -101,8 +101,9 @@ export const EXTRACTION_SYSTEM_PROMPT = [
   "discount_percent only when a percentage discount is stated. promotional_price only when a price is stated,",
   "written as shown (for example £9.99). voucher_code only when a code to enter is shown.",
   "redemption_method: 'code' if a voucher code is needed, 'link' if claimed by booking or ordering online or",
-  "by following a link without a code, 'link_and_code' if both, otherwise 'unknown'. redemption_url only if a",
-  "full https link to book, order or claim is shown.",
+  "by following a link without a code (for example a 'Download offer', 'Claim offer', 'Get offer' or 'Book now'",
+  "button), 'link_and_code' if both, otherwise 'unknown'. redemption_url: the destination of this offer's own",
+  "redemption button or link, copied exactly as it appears in the page markdown (it may be relative).",
   "If there are no offers, return an empty offers array.",
 ].join("\n")
 
@@ -160,13 +161,23 @@ export type VerifyContext = {
 
 export type PageLink = { text: string; url: string }
 
-const CLAIM_LINK_WORDS = /\b(book|booking|reserve|reservation|order|claim|redeem|get (the )?(deal|offer))\b/
+const CLAIM_LINK_WORDS =
+  /\b(book|booking|reserve|reservation|order|claim|redeem|download|unlock|get (the |this |your |my )?(deal|offer|voucher|discount))\b/
+const CLAIM_PATH = /\/(claim|redeem|book|booking|reserve|voucher|download)(\/|$|[-_.?])/
+/** Words shared by every offer link on a page, so they cannot tell one promotion from another. */
+const GENERIC_LINK_WORDS = new Set([
+  "offer", "offers", "deal", "deals", "claim", "redeem", "download", "book", "booking", "voucher", "vouchers",
+  "get", "now", "here", "promotion", "promotions", "promo", "unlock", "order", "reserve", "html", "www", "com",
+])
 
 /** Every https link in the markdown, resolved against the page URL. Images are excluded. */
 export function extractLinks(markdown: string, baseUrl: string): PageLink[] {
   const seen = new Set<string>()
   const links: PageLink[] = []
-  for (const match of markdown.matchAll(/(?<!!)\[([^\]]{0,200})\]\(([^)\s]{1,2048})(?:\s+"[^"]{0,200}")?\)/g)) {
+  // Offer cards often wrap an image inside the link ("[![alt](img) Download offer](url)"). Replace each image with
+  // its alt text first so the outer link keeps its real destination and wording.
+  const withoutImages = markdown.replace(/!\[([^\]]{0,300})\]\([^)\s]{1,2048}(?:\s+"[^"]{0,200}")?\)/g, " $1 ")
+  for (const match of withoutImages.matchAll(/\[([^\]]{0,400})\]\(([^)\s]{1,2048})(?:\s+"[^"]{0,200}")?\)/g)) {
     let url: URL
     try {
       url = new URL(match[2], baseUrl)
@@ -216,6 +227,43 @@ export function findTermsLink(markdown: string, pageUrl: string, allowedHost: st
     .filter((entry): entry is { link: PageLink; score: number } => entry !== null)
     .sort((a, b) => b.score - a.score)
   return ranked[0]?.link ?? null
+}
+
+/**
+ * The redemption link for one promotion: a link on the approved host whose wording ("Download offer", "Claim",
+ * "Book now"...) or path ("/claim", "/redeem"...) is a redemption action, matched to this promotion by the words
+ * its URL or text shares with the offer title. When several promotions share a page, a link is only accepted if
+ * it matches this offer better than any other; a single redemption link on the page is accepted as-is.
+ */
+export function findClaimLink(title: string, ctx: Pick<VerifyContext, "links" | "allowedHost" | "pageUrl">): PageLink | null {
+  const offerWords = new Set(identityTokens(title).filter((word) => !GENERIC_LINK_WORDS.has(word)))
+  const candidates = new Map<string, PageLink>()
+  for (const link of ctx.links ?? []) {
+    if (!hostAllowed(link.url, ctx.allowedHost)) continue
+    if (ctx.pageUrl && sameUrl(link.url, ctx.pageUrl)) continue
+    let path: string
+    try {
+      path = decodeURIComponent(new URL(link.url).pathname).toLowerCase()
+    } catch {
+      continue
+    }
+    if (!CLAIM_LINK_WORDS.test(normaliseForMatch(link.text)) && !CLAIM_PATH.test(path)) continue
+    if (!candidates.has(link.url)) candidates.set(link.url, link)
+  }
+  const links = [...candidates.values()]
+  if (links.length === 0) return null
+  if (links.length === 1) return links[0]
+  const scored = links
+    .map((link) => {
+      const path = decodeURIComponent(new URL(link.url).pathname).replace(/[/_.-]+/g, " ")
+      const linkWords = identityTokens(`${link.text} ${path}`).filter((word) => !GENERIC_LINK_WORDS.has(word))
+      return { link, score: linkWords.filter((word) => offerWords.has(word)).length }
+    })
+    .sort((a, b) => b.score - a.score)
+  const [best, next] = scored
+  if (best.score === 0) return null
+  if (next && next.score === best.score) return null
+  return best.link
 }
 
 function sameUrl(a: string, b: string): boolean {
@@ -452,17 +500,21 @@ export function verifyOffer(offer: ModelOffer, ctx: VerifyContext): VerifiedCand
   let redemptionUrl: string | null = null
   if (offer.redemption_url.value) {
     const raw = offer.redemption_url.value.trim()
-    let ok = false
+    let resolved: string | null = null
     try {
-      const url = new URL(raw)
-      ok =
-        url.protocol === "https:" && !url.username && !url.password && raw.length <= 2048 &&
-        (ctx.rawContent.includes(raw) || (ctx.links ?? []).some((link) => sameUrl(link.url, raw)))
+      // The model may quote a relative link exactly as the page shows it; resolve it against the offer page.
+      const url = ctx.pageUrl ? new URL(raw, ctx.pageUrl) : new URL(raw)
+      url.hash = ""
+      const href = url.toString()
+      const onPage = ctx.rawContent.includes(raw) || (ctx.links ?? []).some((link) => sameUrl(link.url, href))
+      if (url.protocol === "https:" && !url.username && !url.password && href.length <= 2048 && onPage && hostAllowed(href, ctx.allowedHost)) {
+        resolved = href
+      }
     } catch {
-      ok = false
+      resolved = null
     }
-    if (ok) {
-      redemptionUrl = raw
+    if (resolved) {
+      redemptionUrl = resolved
       evidence.redemption_url = raw
     } else unsupported.push("redemption_url")
   }
@@ -481,20 +533,13 @@ export function verifyOffer(offer: ModelOffer, ctx: VerifyContext): VerifiedCand
 
   // The terms and claim routes may be different pages: when the offer gives no link of its own, use a booking,
   // ordering or claim link on the brand's own site, preferring one whose wording refers to this offer.
-  if (!redemptionUrl && !code && (method === null || method === "link")) {
-    const offerWords = new Set(identityTokens(text.title))
-    const claim = (ctx.links ?? [])
-      .filter((link) => hostAllowed(link.url, ctx.allowedHost) && CLAIM_LINK_WORDS.test(normaliseForMatch(link.text)))
-      .map((link) => ({
-        link,
-        score: identityTokens(`${link.text} ${decodeURIComponent(new URL(link.url).pathname)}`).filter((w) => offerWords.has(w)).length,
-      }))
-      .sort((a, b) => b.score - a.score)[0]
+  if (!redemptionUrl && (method === null || method === "link" || method === "link_and_code")) {
+    const claim = findClaimLink(text.title, ctx)
     if (claim) {
-      redemptionUrl = claim.link.url
-      evidence.redemption_url = `${claim.link.text} (${claim.link.url})`.slice(0, MAX_EVIDENCE_CHARS)
+      redemptionUrl = claim.url
+      evidence.redemption_url = `${claim.text} (${claim.url})`.slice(0, MAX_EVIDENCE_CHARS)
       if (!method) {
-        method = "link"
+        method = code ? "link_and_code" : "link"
         evidence.redemption_method = evidence.redemption_url
         derived.push("redemption_method")
       }

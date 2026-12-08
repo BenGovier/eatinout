@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { extractLinks, findTermsLink, parseOfferDate, verifyOffer, type ModelOffer } from "@/lib/national/automation/extraction"
+import { extractLinks, findClaimLink, findTermsLink, parseOfferDate, verifyOffer, type ModelOffer } from "@/lib/national/automation/extraction"
 import { normaliseContent } from "@/lib/national/automation/fingerprint"
 
 const PAGE_URL = "https://www.pizzaexpress.com/terms-and-conditions/christmas-starter-and-main-for-20"
@@ -131,5 +131,119 @@ describe("terms link discovery", () => {
     expect(findTermsLink(offerPage, "https://www.pizzaexpress.com/offers/christmas", HOST)?.url).toBe(
       "https://www.pizzaexpress.com/terms-and-conditions/christmas",
     )
+  })
+})
+
+// Captured shape of a brand offers listing page: several promotional cards, each with an image wrapped inside a
+// "Download offer" link to that promotion's own claim form. Wording and paths are representative.
+const LISTING_URL = "https://www.examplegrill.co.uk/offers"
+const LISTING_HOST = "www.examplegrill.co.uk"
+const LISTING = `# Offers
+
+## Christmas starter and main for £20
+
+Enjoy a festive starter and main for just £20 per person. Available from 3 November 2026 until 24 December 2026.
+
+[![Christmas starter and main](https://cdn.examplegrill.co.uk/img/xmas.jpg)
+Download offer](/offers/christmas-starter-and-main-for-20/claim)
+
+## £12 festive lunch
+
+Two courses at lunchtime for just £12. Available from 3 November 2026 until 24 December 2026.
+
+[Download offer](https://www.examplegrill.co.uk/offers/12-festive-lunch/claim)
+
+## Classic pizzas for £9.99
+
+Any classic pizza for just £9.99. Available from 1 December 2026 until 31 January 2027.
+
+[Download offer](https://www.examplegrill.co.uk/offers/9-99-classic-pizzas/claim)
+
+[Order a gift card](https://giftcards.example.com/examplegrill)
+`
+
+function listingCtx(markdown = LISTING) {
+  return {
+    brandId: "22222222-2222-4222-8222-222222222222",
+    normalisedContent: normaliseContent(markdown),
+    rawContent: markdown,
+    allowedHost: LISTING_HOST,
+    pageUrl: LISTING_URL,
+    links: extractLinks(markdown, LISTING_URL),
+  }
+}
+
+describe("redemption link extraction", () => {
+  it("keeps the real destination of a link that wraps an image", () => {
+    const links = extractLinks(LISTING, LISTING_URL)
+    expect(links.map((link) => link.url)).toContain("https://www.examplegrill.co.uk/offers/christmas-starter-and-main-for-20/claim")
+    expect(links.map((link) => link.url)).not.toContain("https://cdn.examplegrill.co.uk/img/xmas.jpg")
+    expect(links.find((link) => link.url.endsWith("christmas-starter-and-main-for-20/claim"))?.text).toMatch(/Download offer/)
+  })
+
+  it("matches each promotional card to its own claim destination", () => {
+    const c = listingCtx()
+    expect(findClaimLink("Christmas starter and main for £20", c)?.url).toBe("https://www.examplegrill.co.uk/offers/christmas-starter-and-main-for-20/claim")
+    expect(findClaimLink("£12 festive lunch", c)?.url).toBe("https://www.examplegrill.co.uk/offers/12-festive-lunch/claim")
+    expect(findClaimLink("Classic pizzas for £9.99", c)?.url).toBe("https://www.examplegrill.co.uk/offers/9-99-classic-pizzas/claim")
+  })
+
+  it("refuses to guess when no claim link matches the promotion", () => {
+    expect(findClaimLink("Bottomless brunch", listingCtx())).toBeNull()
+  })
+
+  it("never uses a redemption link on another host", () => {
+    const md = "# Offer\n\n[Claim offer](https://giftcards.example.com/claim)"
+    expect(findClaimLink("Anything", listingCtx(md))).toBeNull()
+  })
+
+  it.each(["Download offer", "Claim offer", "Get offer", "Get the deal", "Book now", "Redeem"])(
+    "recognises '%s' as a redemption action",
+    (text) => {
+      const md = `# Offer\n\n[${text}](https://www.examplegrill.co.uk/somewhere)`
+      expect(findClaimLink("Anything", listingCtx(md))?.url).toBe("https://www.examplegrill.co.uk/somewhere")
+    },
+  )
+
+  it("sets the redemption method to link from a verified Download offer destination", () => {
+    const result = verifyOffer(
+      modelOffer({
+        title: field("Classic pizzas for £9.99", "Classic pizzas for £9.99"),
+        description: field("Any classic pizza for just £9.99.", "Any classic pizza for just £9.99."),
+        promotional_price: field("9.99", "for just £9.99"),
+        start_date: field("1 December 2026", "Available from 1 December 2026"),
+        expiry_date: field("31 January 2027", "until 31 January 2027"),
+        terms: field<string>(null),
+        location_restrictions: field<string>(null),
+      }),
+      listingCtx(),
+    )
+    expect(result?.extracted.redemption_method).toBe("link")
+    expect(result?.extracted.redemption_url).toBe("https://www.examplegrill.co.uk/offers/9-99-classic-pizzas/claim")
+    expect(result?.extracted.missing_fields).not.toContain("redemption_method")
+  })
+
+  it("accepts a relative redemption link quoted by the model and resolves it on the approved host", () => {
+    const result = verifyOffer(
+      modelOffer({
+        title: field("Christmas starter and main for £20", "Christmas starter and main for £20"),
+        redemption_method: field<"link" | "code" | "link_and_code" | "unknown">("link", "Download offer"),
+        redemption_url: field("/offers/christmas-starter-and-main-for-20/claim", "/offers/christmas-starter-and-main-for-20/claim"),
+      }),
+      listingCtx(),
+    )
+    expect(result?.extracted.redemption_url).toBe("https://www.examplegrill.co.uk/offers/christmas-starter-and-main-for-20/claim")
+    expect(result?.extracted.redemption_method).toBe("link")
+  })
+
+  it("rejects a model-supplied redemption link on another host", () => {
+    const result = verifyOffer(
+      modelOffer({
+        title: field("Classic pizzas for £9.99", "Classic pizzas for £9.99"),
+        redemption_url: field("https://giftcards.example.com/examplegrill", "https://giftcards.example.com/examplegrill"),
+      }),
+      listingCtx(),
+    )
+    expect(result?.extracted.redemption_url).toBe("https://www.examplegrill.co.uk/offers/9-99-classic-pizzas/claim")
   })
 })
