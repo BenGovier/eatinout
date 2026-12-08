@@ -33,9 +33,37 @@ export async function handleDiscoveryOverview(req: NextRequest, deps: Automation
   const now = (deps.now ?? (() => new Date()))()
   const config = providerConfig()
 
-  const [pending, sources, lastRun, usage] = await Promise.all([
+  const nowIso = now.toISOString()
+  const since = new Date(now.getTime() - METRIC_WINDOW_DAYS * 86_400_000).toISOString()
+  const publishedStarted = () =>
+    db
+      .from("national_offers")
+      .select("id", { count: "exact", head: true })
+      .eq("publication_status", "published")
+      .lte("starts_at", nowIso)
+  const auditCount = (actions: string[]) =>
+    db
+      .from("national_admin_audit_logs")
+      .select("id", { count: "exact", head: true })
+      .in("action", actions)
+      .gte("created_at", since)
+
+  const [
+    pending,
+    sources,
+    lastRun,
+    usage,
+    liveOpen,
+    liveDated,
+    liveAutomatedOpen,
+    liveAutomatedDated,
+    discovered,
+    published,
+    updated,
+    lastSuccess,
+  ] = await Promise.all([
     db.from("national_offer_candidates").select("id", { count: "exact", head: true }).eq("review_status", "pending"),
-    db.from("national_offer_sources").select("id, status, verified_at, last_scan_at, consecutive_failures"),
+    db.from("national_offer_sources").select("id, brand_id, status, verified_at, last_scan_at, consecutive_failures"),
     db
       .from("national_scan_runs")
       .select("id, trigger_type, status, started_at, finished_at, sources_total, sources_done, sources_failed, error_code")
@@ -47,18 +75,47 @@ export async function handleDiscoveryOverview(req: NextRequest, deps: Automation
       .select("provider, status, estimated_cost_pence, actual_cost_pence")
       .eq("usage_month", usageMonthKey(now))
       .limit(10000),
+    publishedStarted().is("ends_at", null),
+    publishedStarted().gt("ends_at", nowIso),
+    publishedStarted().eq("origin", "automation").is("ends_at", null),
+    publishedStarted().eq("origin", "automation").gt("ends_at", nowIso),
+    db.from("national_offer_candidates").select("id", { count: "exact", head: true }).gte("created_at", since),
+    auditCount(["automation.offer_published", "automation.offer_republished"]),
+    auditCount(["automation.offer_updated"]),
+    db
+      .from("national_scan_runs")
+      .select("finished_at")
+      .eq("status", "completed")
+      .not("finished_at", "is", null)
+      .order("finished_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
   ])
   const checks = [
     [pending, "national_offer_candidates"],
     [sources, "national_offer_sources"],
     [lastRun, "national_scan_runs"],
     [usage, "national_api_usage"],
+    [liveOpen, "national_offers"],
+    [liveDated, "national_offers"],
+    [liveAutomatedOpen, "national_offers"],
+    [liveAutomatedDated, "national_offers"],
+    [discovered, "national_offer_candidates"],
+    [published, "national_admin_audit_logs"],
+    [updated, "national_admin_audit_logs"],
+    [lastSuccess, "national_scan_runs"],
   ] as const
   for (const [res, table] of checks) {
     if (res.error) return dbFailure(req, table, res.error, { unexpectedMessage: "Failed to load overview" })
   }
 
-  const sourceRows = (sources.data ?? []) as { status: string; verified_at: string | null; consecutive_failures: number }[]
+  const sourceRows = (sources.data ?? []) as {
+    brand_id: string
+    status: string
+    verified_at: string | null
+    consecutive_failures: number
+  }[]
+  const monitored = sourceRows.filter((s) => s.status === "active" && s.verified_at)
   let spentPence = 0
   let heldPence = 0
   for (const row of (usage.data ?? []) as { status: string; estimated_cost_pence: number; actual_cost_pence: number | null }[]) {
@@ -69,9 +126,20 @@ export async function handleDiscoveryOverview(req: NextRequest, deps: Automation
     success: true,
     overview: {
       pendingCandidates: pending.count ?? 0,
+      metrics: {
+        windowDays: METRIC_WINDOW_DAYS,
+        restaurantsMonitored: new Set(monitored.map((s) => s.brand_id)).size,
+        liveOffers: (liveOpen.count ?? 0) + (liveDated.count ?? 0),
+        liveAutomatedOffers: (liveAutomatedOpen.count ?? 0) + (liveAutomatedDated.count ?? 0),
+        offersDiscovered: discovered.count ?? 0,
+        offersPublished: published.count ?? 0,
+        offersUpdated: updated.count ?? 0,
+        requiringAttention: pending.count ?? 0,
+        lastSuccessfulScanAt: (lastSuccess.data as { finished_at: string | null } | null)?.finished_at ?? null,
+      },
       sources: {
         total: sourceRows.length,
-        scannable: sourceRows.filter((s) => s.status === "active" && s.verified_at).length,
+        scannable: monitored.length,
         failing: sourceRows.filter((s) => s.consecutive_failures > 0).length,
       },
       lastRun: lastRun.data ?? null,
@@ -87,7 +155,57 @@ export async function handleDiscoveryOverview(req: NextRequest, deps: Automation
 
 // ---------------------------------------------------------------------------------------------- scan now
 
-const scanBody = z.object({ source_id: UUID.optional() }).strict()
+const scanBody = z.object({ source_id: UUID.optional(), refresh: z.boolean().optional() }).strict()
+
+const METRIC_WINDOW_DAYS = 30
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+export type ScanOutcome = {
+  outcome: "succeeded" | "partial" | "failed"
+  sourcesScanned: number
+  sourcesFailed: number
+  discovered: number
+  published: number
+  updated: number
+  attention: number
+  autoPublicationEnabled: boolean
+}
+
+/** Turns a completed run into the counts and sentence the dashboard shows. */
+export function describeScan(result: Extract<ManualScanResult, { sources: unknown }>): { summary: ScanOutcome; message: string } {
+  const sourcesScanned = result.sources.length
+  const sourcesFailed = result.sources.filter((s) => s.scanStatus === "failed").length
+  const a = result.automation
+  const summary: ScanOutcome = {
+    outcome: sourcesScanned > 0 && sourcesFailed === sourcesScanned ? "failed" : sourcesFailed > 0 ? "partial" : "succeeded",
+    sourcesScanned,
+    sourcesFailed,
+    discovered: result.sources.reduce((n, s) => n + s.candidatesNew + s.candidatesChanged, 0),
+    published: (a?.published ?? 0) + (a?.republished ?? 0),
+    updated: a?.updated ?? 0,
+    attention: (a?.exceptions ?? 0) + (a?.failed ?? 0),
+    autoPublicationEnabled: result.autoPublicationEnabled ?? false,
+  }
+  if (summary.outcome === "failed") {
+    const codes = [...new Set(result.sources.map((s) => s.errorCode).filter(Boolean))].map((c) => String(c).replace(/_/g, " "))
+    return {
+      summary,
+      message: `Scan failed: ${plural(sourcesFailed, "restaurant page", "restaurant pages")} could not be read${codes.length ? ` (${codes.join(", ")})` : ""}`,
+    }
+  }
+  const parts = [plural(summary.discovered, "offer discovered", "offers discovered")]
+  if (summary.autoPublicationEnabled) {
+    parts.push(`${summary.published} published`)
+    if (summary.updated > 0) parts.push(`${summary.updated} updated`)
+    parts.push(`${summary.attention} ${summary.attention === 1 ? "requires" : "require"} attention`)
+  }
+  let message = `Scan completed: ${parts.join(", ")}`
+  if (!summary.autoPublicationEnabled) message += ". Automatic publication is off, so new offers wait in Review exceptions"
+  if (sourcesFailed > 0) message += `. ${plural(sourcesFailed, "page", "pages")} could not be read`
+  if (result.stoppedForTime) message += ". Some restaurants were left for the next scan"
+  return { summary, message }
+}
 
 const SCAN_STATUS_HTTP: Record<ManualScanResult["status"], { status: number; message: string }> = {
   completed: { status: 200, message: "Scan finished" },
@@ -109,7 +227,7 @@ export async function handleScanNow(req: NextRequest, deps: AutomationDeps = {})
 
   let result: ManualScanResult
   try {
-    result = await runManualScan(db, auth.adminId, { sourceId: parsed.data.source_id })
+    result = await runManualScan(db, auth.adminId, { sourceId: parsed.data.source_id, refresh: parsed.data.refresh })
   } catch (error) {
     return dbFailure(req, "scan pipeline", error as DbErrorLike, { unexpectedMessage: "Scan failed unexpectedly" })
   }
@@ -136,8 +254,16 @@ export async function handleScanNow(req: NextRequest, deps: AutomationDeps = {})
           billing_unconfirmed: s.unsettledUsageIds.length > 0,
         }))
       : []
+  const described = "sources" in result && result.status === "completed" ? describeScan(result) : null
   return json(
-    { success: mapped.status === 200, status: result.status, message: mapped.message, run_id: result.runId, sources },
+    {
+      success: mapped.status === 200,
+      status: result.status,
+      message: described?.message ?? mapped.message,
+      summary: described?.summary ?? null,
+      run_id: result.runId,
+      sources,
+    },
     mapped.status,
   )
 }

@@ -3,7 +3,7 @@
 import { useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
-import { AlertCircle, CheckCircle2, CircleSlash, Loader2, ScanSearch } from "lucide-react"
+import { AlertCircle, CheckCircle2, CircleSlash, Loader2, Plus, ScanSearch, Store } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -14,6 +14,17 @@ import { DbDiagnosticDetails, readDiagnostic } from "@/components/admin/national
 
 type Overview = {
   pendingCandidates: number
+  metrics?: {
+    windowDays: number
+    restaurantsMonitored: number
+    liveOffers: number
+    liveAutomatedOffers: number
+    offersDiscovered: number
+    offersPublished: number
+    offersUpdated: number
+    requiringAttention: number
+    lastSuccessfulScanAt: string | null
+  }
   sources: { total: number; scannable: number; failing: number }
   lastRun: { id: string; trigger_type: string; status: string; started_at: string; finished_at: string | null } | null
   spend: { spentPence: number; heldPence: number }
@@ -31,7 +42,12 @@ type ScanRow = {
   started_at: string
   source: { id: string; url: string; label: string | null; brand: { id: string; name: string } | null } | null
 }
-type ScanNowResponse = { status: string; message: string; sources: { billing_unconfirmed: boolean }[] }
+type ScanNowResponse = {
+  status: string
+  message: string
+  summary: { outcome: "succeeded" | "partial" | "failed" } | null
+  sources: { billing_unconfirmed: boolean }[]
+}
 
 class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly diagnostic?: DbDiagnostic) {
@@ -85,7 +101,7 @@ export function OfferDiscovery() {
   const overview = useSWR<{ overview: Overview }>("/api/admin/national/automation/overview", fetcher)
   const history = useSWR<{ scans: ScanRow[] }>("/api/admin/national/automation/scans", fetcher)
   const [scanning, setScanning] = useState(false)
-  const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null)
+  const [notice, setNotice] = useState<{ tone: "ok" | "warn" | "error"; text: string } | null>(null)
 
   const o = overview.data?.overview
   const ready = Boolean(o?.readiness.masterSwitch && o.readiness.firecrawlConfigured && o.readiness.openaiConfigured)
@@ -97,11 +113,12 @@ export function OfferDiscovery() {
       const result = await request<ScanNowResponse>("/api/admin/national/automation/scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: "{}",
+        body: JSON.stringify({ refresh: true }),
       })
       const unconfirmed = result.sources.some((s) => s.billing_unconfirmed)
+      const outcome = result.summary?.outcome
       setNotice({
-        tone: "ok",
+        tone: outcome === "failed" ? "error" : outcome === "partial" ? "warn" : "ok",
         text: unconfirmed ? `${result.message}. Some provider charges could not be confirmed and stay reserved.` : result.message,
       })
     } catch (err) {
@@ -116,20 +133,44 @@ export function OfferDiscovery() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        title="Offer Discovery"
-        description="Scan verified sources for national offers. Found offers go to the Approval Queue and are never published automatically."
-        actions={
-          <>
-            <Button asChild variant="outline">
-              <Link href="/admin/national/sources">Sources</Link>
-            </Button>
-            <Button onClick={scanNow} disabled={scanning || !ready}>
-              {scanning ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <ScanSearch className="size-4" aria-hidden="true" />}
-              {scanning ? "Scanning" : "Scan due sources"}
-            </Button>
-          </>
-        }
+        title="National offers"
+        description="EatinOut checks each restaurant's offer page, publishes verified offers automatically and only asks you about exceptions."
       />
+
+      <nav aria-label="National offer actions" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Button asChild variant="outline" size="lg" className="h-auto justify-start py-4">
+          <Link href="/admin/national/brands">
+            <Plus className="size-5" aria-hidden="true" />
+            Add restaurant
+          </Link>
+        </Button>
+        <Button size="lg" className="h-auto justify-start py-4" onClick={scanNow} disabled={scanning || !ready}>
+          {scanning ? <Loader2 className="size-5 animate-spin" aria-hidden="true" /> : <ScanSearch className="size-5" aria-hidden="true" />}
+          {scanning ? "Scanning for offers" : "Scan for offers"}
+        </Button>
+        <Button asChild variant="outline" size="lg" className="h-auto justify-start py-4">
+          <Link href="/admin/national/brands">
+            <Store className="size-5" aria-hidden="true" />
+            View live offers
+          </Link>
+        </Button>
+        <Button asChild variant="outline" size="lg" className="h-auto justify-start py-4">
+          <Link href="/admin/national/approvals">
+            <AlertCircle className="size-5" aria-hidden="true" />
+            Review exceptions
+            {o && o.pendingCandidates > 0 ? (
+              <Badge variant="destructive" className="ml-auto tabular-nums">
+                {o.pendingCandidates}
+              </Badge>
+            ) : null}
+          </Link>
+        </Button>
+      </nav>
+      {o && !ready ? (
+        <p className="text-sm text-muted-foreground">
+          Scanning is unavailable until automation is switched on and the Firecrawl and OpenAI keys are set. See Readiness below.
+        </p>
+      ) : null}
 
       {notice ? (
         <div
@@ -137,10 +178,12 @@ export function OfferDiscovery() {
           className={
             notice.tone === "error"
               ? "flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
-              : "flex items-start gap-2 rounded-md border border-border bg-muted/40 p-3 text-sm text-foreground"
+              : notice.tone === "warn"
+                ? "flex items-start gap-2 rounded-md border border-border bg-muted p-3 text-sm text-foreground"
+                : "flex items-start gap-2 rounded-md border border-primary/30 bg-primary/5 p-3 text-sm text-foreground"
           }
         >
-          {notice.tone === "error" ? <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" /> : <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
+          {notice.tone !== "ok" ? <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" /> : <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
           {notice.text}
         </div>
       ) : null}
@@ -156,10 +199,31 @@ export function OfferDiscovery() {
           Loading overview
         </div>
       ) : (
+        <>
+        <section aria-labelledby="national-metrics" className="flex flex-col gap-3">
+          <h2 id="national-metrics" className="text-sm font-medium text-muted-foreground">
+            At a glance{o.metrics ? ` (activity over the last ${o.metrics.windowDays} days)` : ""}
+          </h2>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Stat label="Restaurants monitored" value={String(o.metrics?.restaurantsMonitored ?? o.sources.scannable)} href="/admin/national/sources" />
+            <Stat
+              label="Live national offers"
+              value={o.metrics ? `${o.metrics.liveOffers} (${o.metrics.liveAutomatedOffers} automatic)` : "-"}
+              href="/admin/national/brands"
+            />
+            <Stat label="Require attention" value={String(o.metrics?.requiringAttention ?? o.pendingCandidates)} href="/admin/national/approvals" />
+            <Stat
+              label="Last successful scan"
+              value={o.metrics?.lastSuccessfulScanAt ? when(o.metrics.lastSuccessfulScanAt) : "Never"}
+              href="/admin/national/scans"
+            />
+            <Stat label="Offers discovered" value={String(o.metrics?.offersDiscovered ?? 0)} />
+            <Stat label="Published automatically" value={String(o.metrics?.offersPublished ?? 0)} />
+            <Stat label="Updated automatically" value={String(o.metrics?.offersUpdated ?? 0)} />
+            <Stat label="Spent this month" value={pounds(o.spend.spentPence)} />
+          </div>
+        </section>
         <div className="grid gap-4 lg:grid-cols-4">
-          <Stat label="Awaiting approval" value={String(o.pendingCandidates)} href="/admin/national/approvals" />
-          <Stat label="Scannable sources" value={`${o.sources.scannable} of ${o.sources.total}`} />
-          <Stat label="Spent this month" value={pounds(o.spend.spentPence)} />
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-sm font-medium text-muted-foreground">Readiness</CardTitle>
@@ -176,6 +240,7 @@ export function OfferDiscovery() {
             </CardContent>
           </Card>
         </div>
+        </>
       )}
 
       <Card>

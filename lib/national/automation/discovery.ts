@@ -110,6 +110,7 @@ export type ManualScanResult =
       automation?: AutoPublishSummary
       expired?: number
       stoppedForTime?: boolean
+      autoPublicationEnabled?: boolean
     }
 
 export type ScanOverrides = Partial<Omit<PipelineDeps, "store" | "limits" | "config">> & {
@@ -167,10 +168,14 @@ async function autoPublishSource(
 export async function runManualScan(
   db: SupabaseClient,
   adminId: string,
-  options: { sourceId?: string } = {},
+  options: { sourceId?: string; refresh?: boolean } = {},
   overrides: ScanOverrides = {},
 ): Promise<ManualScanResult> {
-  return runScan(db, { trigger: "manual", requestedBy: adminId, sourceId: options.sourceId, limit: MANUAL_RUN_SOURCE_LIMIT }, overrides)
+  return runScan(
+    db,
+    { trigger: "manual", requestedBy: adminId, sourceId: options.sourceId, limit: MANUAL_RUN_SOURCE_LIMIT, refresh: options.refresh },
+    overrides,
+  )
 }
 
 /** Scheduled runs process up to the configured source limit, stopping before the function time limit. */
@@ -184,7 +189,15 @@ export async function runScheduledScan(
 
 async function runScan(
   db: SupabaseClient,
-  options: { trigger: "manual" | "scheduled"; requestedBy: string | null; sourceId?: string; limit: number; deadline?: number },
+  options: {
+    trigger: "manual" | "scheduled"
+    requestedBy: string | null
+    sourceId?: string
+    limit: number
+    deadline?: number
+    /** Re-extracts even when the page fingerprint matches the last successful extraction. */
+    refresh?: boolean
+  },
   overrides: ScanOverrides,
 ): Promise<ManualScanResult> {
   if (!automationMasterSwitchOn()) return { status: "disabled", runId: null }
@@ -260,7 +273,8 @@ async function runScan(
         stoppedForTime = true
         break
       }
-      const summary = await scanSource(deps, { runId, leaseOwner, source })
+      const target = options.refresh ? { ...source, last_extracted_content_hash: null } : source
+      const summary = await scanSource(deps, { runId, leaseOwner, source: target })
       summaries.push(summary)
       if (summary.outcome === "lease_lost") {
         finalError = "lease_lost"
@@ -288,7 +302,15 @@ async function runScan(
 
     finalStatus = "completed"
     finalError = summaries.some((s) => s.scanStatus === "failed") ? "some_sources_failed" : stoppedForTime ? "stopped_for_time" : null
-    return { status: "completed", runId, sources: summaries, automation, expired, stoppedForTime }
+    return {
+      status: "completed",
+      runId,
+      sources: summaries,
+      automation,
+      expired,
+      stoppedForTime,
+      autoPublicationEnabled: Boolean(autoDeps),
+    }
   } finally {
     const { error } = await db.rpc("national_finish_scan_run", {
       p_run_id: runId,
