@@ -2,14 +2,14 @@ import type { NextRequest } from "next/server"
 import { z } from "zod"
 import {
   authorise,
+  dbFailure,
   defaultDb,
-  isMissingTable,
   json,
-  migrationRequired,
   readJson,
   writeAudit,
   type AutomationDeps,
 } from "./handlers"
+import type { DbErrorLike } from "./db-diagnostics"
 import { runManualScan, type ManualScanResult } from "./discovery"
 import { automationMasterSwitchOn } from "./jobs"
 import { providerConfig } from "./provider-config"
@@ -46,10 +46,15 @@ export async function handleDiscoveryOverview(req: NextRequest, deps: Automation
       .select("provider, status, estimated_cost_pence, actual_cost_pence")
       .gte("created_at", monthStartIso(now)),
   ])
-  for (const res of [pending, sources, lastRun, usage]) {
-    if (isMissingTable(res.error)) return migrationRequired()
+  const checks = [
+    [pending, "national_offer_candidates"],
+    [sources, "national_offer_sources"],
+    [lastRun, "national_scan_runs"],
+    [usage, "national_api_usage"],
+  ] as const
+  for (const [res, table] of checks) {
+    if (res.error) return dbFailure(req, table, res.error, { unexpectedMessage: "Failed to load overview" })
   }
-  if (pending.error || sources.error || usage.error) return json({ success: false, message: "Failed to load overview" }, 500)
 
   const sourceRows = (sources.data ?? []) as { status: string; verified_at: string | null; consecutive_failures: number }[]
   let spentPence = 0
@@ -104,9 +109,7 @@ export async function handleScanNow(req: NextRequest, deps: AutomationDeps = {})
   try {
     result = await runManualScan(db, auth.adminId, { sourceId: parsed.data.source_id })
   } catch (error) {
-    if (isMissingTable(error as { message?: string })) return migrationRequired()
-    console.error("[national-automation] manual scan failed:", (error as Error).message)
-    return json({ success: false, message: "Scan failed unexpectedly" }, 500)
+    return dbFailure(req, "scan pipeline", error as DbErrorLike, { unexpectedMessage: "Scan failed unexpectedly" })
   }
   await writeAudit(db, {
     adminId: auth.adminId,
@@ -163,8 +166,10 @@ export async function handleScanHistory(req: NextRequest, deps: AutomationDeps =
       .limit(30),
     scans,
   ])
-  if (isMissingTable(runs.error) || isMissingTable(scanRows.error)) return migrationRequired()
-  if (runs.error || scanRows.error) return json({ success: false, message: "Failed to load scan history" }, 500)
+  if (runs.error) return dbFailure(req, "national_scan_runs", runs.error, { unexpectedMessage: "Failed to load scan history" })
+  if (scanRows.error) {
+    return dbFailure(req, "national_source_scans", scanRows.error, { unexpectedMessage: "Failed to load scan history" })
+  }
   return json({ success: true, runs: runs.data ?? [], scans: scanRows.data ?? [] })
 }
 
@@ -188,8 +193,7 @@ export async function handleListCandidates(req: NextRequest, deps: AutomationDep
     .limit(200)
   if (brandId) query = query.eq("brand_id", brandId)
   const { data, error } = await query
-  if (isMissingTable(error)) return migrationRequired()
-  if (error) return json({ success: false, message: "Failed to load candidates" }, 500)
+  if (error) return dbFailure(req, "national_offer_candidates", error, { unexpectedMessage: "Failed to load candidates" })
   return json({ success: true, candidates: data ?? [] })
 }
 
@@ -206,8 +210,7 @@ export async function handleGetCandidate(req: NextRequest, id: string, deps: Aut
     )
     .eq("id", id)
     .maybeSingle()
-  if (isMissingTable(error)) return migrationRequired()
-  if (error) return json({ success: false, message: "Failed to load candidate" }, 500)
+  if (error) return dbFailure(req, "national_offer_candidates", error, { unexpectedMessage: "Failed to load candidate" })
   if (!data) return json({ success: false, message: "Candidate not found" }, 404)
 
   const candidate = data as { brand_id: string; offer_key: string; matched_offer_id: string | null }
@@ -350,10 +353,8 @@ export async function handleApproveCandidate(req: NextRequest, id: string, deps:
     p_replace_destination: body.replace_destination,
     p_note: body.note ?? null,
   })
-  if (isMissingTable(error)) return migrationRequired()
   if (error) {
-    console.error("[national-automation] approve failed:", error.message)
-    return json({ success: false, message: "Approval failed; nothing was saved" }, 500)
+    return dbFailure(req, "rpc national_approve_candidate", error, { unexpectedMessage: "Approval failed; nothing was saved" })
   }
   const row = (Array.isArray(data) ? data[0] : data) as { result: string; offer_id: string | null; offer_created: boolean } | null
   if (!row) return json({ success: false, message: "Approval failed; nothing was saved" }, 500)
@@ -406,8 +407,7 @@ export async function handleRejectCandidate(req: NextRequest, id: string, deps: 
     p_review_key: parsed.data.review_key,
     p_note: resolutionNote(parsed.data.resolution, parsed.data.note ?? null),
   })
-  if (isMissingTable(error)) return migrationRequired()
-  if (error) return json({ success: false, message: "Rejection failed" }, 500)
+  if (error) return dbFailure(req, "rpc national_reject_candidate", error, { unexpectedMessage: "Rejection failed" })
   // national_reject_candidate returns 'ok' on success; the API reports it as 'rejected'.
   const raw = String(Array.isArray(data) ? data[0] : data)
   const result = raw === "ok" ? "rejected" : raw

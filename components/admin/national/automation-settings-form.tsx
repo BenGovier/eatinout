@@ -10,6 +10,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { PageHeader } from "@/components/admin/patterns/page-header"
+import type { DbDiagnostic } from "@/lib/national/automation/db-diagnostics"
+import { DbDiagnosticDetails, readDiagnostic } from "@/components/admin/national/db-diagnostic-details"
 import {
   LIMIT_BOUNDS,
   type AutomationSettings,
@@ -25,7 +27,12 @@ type SettingsResponse = {
 }
 
 class ApiError extends Error {
-  constructor(message: string, readonly code?: string, readonly errors?: Record<string, string>) {
+  constructor(
+    message: string,
+    readonly code?: string,
+    readonly errors?: Record<string, string>,
+    readonly diagnostic?: DbDiagnostic,
+  ) {
     super(message)
   }
 }
@@ -33,7 +40,9 @@ class ApiError extends Error {
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: "include", cache: "no-store", ...init })
   const body = await res.json().catch(() => ({}))
-  if (!res.ok || body.success === false) throw new ApiError(body.message ?? "Request failed", body.code, body.errors)
+  if (!res.ok || body.success === false) {
+    throw new ApiError(body.message ?? "Request failed", body.code, body.errors, readDiagnostic(body))
+  }
   return body as T
 }
 
@@ -261,9 +270,12 @@ export function AutomationSettingsForm() {
           <CardContent className="flex flex-col items-center gap-2 p-10 text-center">
             <AlertCircle className="size-5 text-destructive" aria-hidden="true" />
             <p className="font-medium text-foreground">
-              {apiError.code === "migration_required" ? "Automation not installed" : "Could not load settings"}
+              {apiError.code === "missing_table" ? "Automation not installed" : "Could not load settings"}
             </p>
             <p className="max-w-md text-pretty text-sm leading-relaxed text-muted-foreground">{apiError.message}</p>
+            <div className="w-full max-w-md text-left">
+              <DbDiagnosticDetails diagnostic={apiError.diagnostic} />
+            </div>
           </CardContent>
         </Card>
       ) : data ? (

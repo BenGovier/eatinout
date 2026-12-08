@@ -23,6 +23,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { PageHeader } from "@/components/admin/patterns/page-header"
 import { SCAN_FREQUENCIES_HOURS, type OfferSource, type SourceHealth } from "@/lib/national/automation/sources"
+import type { DbDiagnostic } from "@/lib/national/automation/db-diagnostics"
+import { DbDiagnosticDetails, readDiagnostic } from "@/components/admin/national/db-diagnostic-details"
 
 type SourceRow = OfferSource & {
   health: SourceHealth
@@ -31,7 +33,13 @@ type SourceRow = OfferSource & {
 type Brand = { id: string; name: string; status: string }
 
 class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: string, readonly errors?: Record<string, string>) {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+    readonly errors?: Record<string, string>,
+    readonly diagnostic?: DbDiagnostic,
+  ) {
     super(message)
   }
 }
@@ -40,7 +48,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: "include", cache: "no-store", ...init })
   const body = await res.json().catch(() => ({}))
   if (!res.ok || body.success === false) {
-    throw new ApiError(body.message ?? "Request failed", res.status, body.code, body.errors)
+    throw new ApiError(body.message ?? "Request failed", res.status, body.code, body.errors, readDiagnostic(body))
   }
   return body as T
 }
@@ -475,7 +483,7 @@ export function SourceManager() {
 
   const error = sources.error as ApiError | undefined
   const rows = sources.data?.sources ?? []
-  const migrationMissing = error?.code === "migration_required"
+  const migrationMissing = error?.code === "missing_table"
 
   return (
     <div className="flex flex-col">
@@ -514,6 +522,9 @@ export function SourceManager() {
               <AlertCircle className="size-5 text-destructive" aria-hidden="true" />
               <p className="font-medium text-foreground">{migrationMissing ? "Automation not installed" : "Could not load sources"}</p>
               <p className="max-w-md text-pretty text-sm leading-relaxed text-muted-foreground">{error.message}</p>
+              <div className="w-full max-w-md text-left">
+                <DbDiagnosticDetails diagnostic={error.diagnostic} />
+              </div>
             </div>
           ) : rows.length === 0 ? (
             <div className="flex flex-col items-center gap-2 p-10 text-center">

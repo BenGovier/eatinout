@@ -9,6 +9,8 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { PageHeader } from "@/components/admin/patterns/page-header"
+import type { DbDiagnostic } from "@/lib/national/automation/db-diagnostics"
+import { DbDiagnosticDetails, readDiagnostic } from "@/components/admin/national/db-diagnostic-details"
 
 type Overview = {
   pendingCandidates: number
@@ -32,7 +34,7 @@ type ScanRow = {
 type ScanNowResponse = { status: string; message: string; sources: { billing_unconfirmed: boolean }[] }
 
 class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly diagnostic?: DbDiagnostic) {
     super(message)
   }
 }
@@ -40,7 +42,7 @@ class ApiError extends Error {
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: "include", cache: "no-store", ...init })
   const body = await res.json().catch(() => ({}))
-  if (!res.ok || body.success === false) throw new ApiError(body.message ?? "Request failed", res.status)
+  if (!res.ok || body.success === false) throw new ApiError(body.message ?? "Request failed", res.status, readDiagnostic(body))
   return body as T
 }
 const fetcher = <T,>(url: string) => request<T>(url)
@@ -144,9 +146,10 @@ export function OfferDiscovery() {
       ) : null}
 
       {overview.error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {(overview.error as ApiError).message}
-        </p>
+        <div role="alert" className="flex flex-col text-sm text-destructive">
+          <p>{(overview.error as ApiError).message}</p>
+          <DbDiagnosticDetails diagnostic={(overview.error as ApiError).diagnostic} />
+        </div>
       ) : !o ? (
         <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
           <Loader2 className="size-4 animate-spin" aria-hidden="true" />
@@ -181,9 +184,10 @@ export function OfferDiscovery() {
         </CardHeader>
         <CardContent className="p-0">
           {history.error ? (
-            <p className="p-6 text-sm text-destructive" role="alert">
-              {(history.error as ApiError).message}
-            </p>
+            <div className="flex flex-col p-6 text-sm text-destructive" role="alert">
+              <p>{(history.error as ApiError).message}</p>
+              <DbDiagnosticDetails diagnostic={(history.error as ApiError).diagnostic} />
+            </div>
           ) : !history.data ? (
             <p className="p-6 text-sm text-muted-foreground">Loading scans</p>
           ) : history.data.scans.length === 0 ? (

@@ -14,6 +14,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
 import { PageHeader } from "@/components/admin/patterns/page-header"
+import type { DbDiagnostic } from "@/lib/national/automation/db-diagnostics"
+import { DbDiagnosticDetails, readDiagnostic } from "@/components/admin/national/db-diagnostic-details"
 
 type Extracted = Record<string, unknown>
 type Candidate = {
@@ -51,6 +53,7 @@ class ApiError extends Error {
     readonly result?: string,
     readonly errors?: Record<string, string>,
     readonly readiness?: { ready: boolean; checks: ReadinessCheck[] },
+    readonly diagnostic?: DbDiagnostic,
   ) {
     super(message)
   }
@@ -60,7 +63,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: "include", cache: "no-store", ...init })
   const body = await res.json().catch(() => ({}))
   if (!res.ok || body.success === false) {
-    throw new ApiError(body.message ?? "Request failed", res.status, body.result, body.errors, body.readiness)
+    throw new ApiError(body.message ?? "Request failed", res.status, body.result, body.errors, body.readiness, readDiagnostic(body))
   }
   return body as T
 }
@@ -134,6 +137,7 @@ function ReviewDialog({ candidateId, onClose, onReviewed }: { candidateId: strin
           <div className="flex flex-col gap-2 py-8">
             <DialogTitle>Could not load candidate</DialogTitle>
             <p className="text-sm text-muted-foreground">{error?.message ?? "Try again."}</p>
+            <DbDiagnosticDetails diagnostic={(error as ApiError | undefined)?.diagnostic} />
           </div>
         ) : (
           <ReviewForm detail={data} onDone={onReviewed} />

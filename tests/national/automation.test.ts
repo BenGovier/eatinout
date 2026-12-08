@@ -281,7 +281,12 @@ describe("source endpoints", () => {
     const { db } = fakeDb(() => ({ data: null, error: { code: "42P01", message: 'relation "national_offer_sources" does not exist' } }))
     const res = await handleListSources(request("GET"), { getDb: async () => db })
     expect(res.status).toBe(503)
-    expect(await res.json()).toMatchObject({ code: "migration_required" })
+    const body = await res.json()
+    expect(body).toMatchObject({
+      code: "missing_table",
+      diagnostic: { kind: "missing_table", db_code: "42P01", table: "national_offer_sources" },
+    })
+    expect(body.diagnostic.reference).toMatch(/^NA-[0-9A-F]{8}$/)
   })
 
   it("guards updates with the row's updated_at to detect concurrent edits", async () => {

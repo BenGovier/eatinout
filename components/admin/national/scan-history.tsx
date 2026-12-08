@@ -2,6 +2,8 @@
 
 import { useState } from "react"
 import useSWR from "swr"
+import type { DbDiagnostic } from "@/lib/national/automation/db-diagnostics"
+import { DbDiagnosticDetails, readDiagnostic } from "@/components/admin/national/db-diagnostic-details"
 import { Loader2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -42,7 +44,9 @@ type HistoryResponse = { runs: Run[]; scans: SourceScan[] }
 const fetcher = async (url: string): Promise<HistoryResponse> => {
   const res = await fetch(url, { credentials: "include", cache: "no-store" })
   const body = await res.json().catch(() => ({}))
-  if (!res.ok || body.success === false) throw new Error(body.message ?? "Failed to load scan history")
+  if (!res.ok || body.success === false) {
+    throw Object.assign(new Error(body.message ?? "Failed to load scan history"), { diagnostic: readDiagnostic(body) })
+  }
   return body as HistoryResponse
 }
 
@@ -117,6 +121,7 @@ export function ScanHistory() {
       ) : error ? (
         <p className="text-sm text-destructive" role="alert">
           {(error as Error).message}
+          <DbDiagnosticDetails diagnostic={(error as { diagnostic?: DbDiagnostic }).diagnostic} />
         </p>
       ) : (
         <>

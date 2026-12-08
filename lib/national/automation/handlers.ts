@@ -14,6 +14,15 @@ import {
   type SettingsValues,
 } from "./settings"
 import { SOURCE_COLUMNS, planSourceChange, sourceHealth, validateNewSource, type OfferSource } from "./sources"
+import {
+  KIND_MESSAGE,
+  buildDbDiagnostic,
+  classifyDbError,
+  dbFailureStatus,
+  logDbDiagnostic,
+  type DbErrorLike,
+  type DbFailureKind,
+} from "./db-diagnostics"
 
 export type AutomationDeps = { getDb?: () => Promise<SupabaseClient>; now?: () => Date }
 
@@ -30,22 +39,34 @@ export async function defaultDb(): Promise<SupabaseClient> {
   return mod.default as SupabaseClient
 }
 
-type PgError = { code?: string; message?: string } | null
-
-export function isMissingTable(error: PgError) {
-  if (!error) return false
-  return error.code === "42P01" || error.code === "PGRST205" || /does not exist|schema cache/i.test(error.message ?? "")
+export function isMissingTable(error: DbErrorLike) {
+  return Boolean(error) && classifyDbError(error) === "missing_table"
 }
 
-export const migrationRequired = () =>
-  json(
-    {
-      success: false,
-      code: "migration_required",
-      message: "Automation tables are not installed yet. Apply the national automation migration first.",
-    },
-    503,
-  )
+function routeOf(req: NextRequest) {
+  try {
+    return `${req.method} ${new URL(req.url).pathname}`
+  } catch {
+    return req.method
+  }
+}
+
+/**
+ * Logs a sanitised diagnostic server-side and returns it to the (already authorised) administrator, so a
+ * failure can be identified from the admin page as well as from Vercel logs.
+ */
+export function dbFailure(
+  req: NextRequest,
+  table: string,
+  error: DbErrorLike,
+  options: { kind?: DbFailureKind; unexpectedMessage?: string } = {},
+) {
+  const diagnostic = buildDbDiagnostic({ error, kind: options.kind, table, route: routeOf(req) })
+  logDbDiagnostic(diagnostic)
+  const message =
+    diagnostic.kind === "unexpected" && options.unexpectedMessage ? options.unexpectedMessage : KIND_MESSAGE[diagnostic.kind]
+  return json({ success: false, code: diagnostic.kind, message, diagnostic }, dbFailureStatus(diagnostic.kind))
+}
 
 /** Server-side admin check, identical in behaviour to the existing national routes. */
 export async function authorise(req: NextRequest): Promise<{ adminId: string } | { response: NextResponse }> {
@@ -117,8 +138,7 @@ export async function handleListSources(req: NextRequest, deps: AutomationDeps =
     .select(`${SOURCE_COLUMNS}, brand:national_brands(id, name, slug, status)`)
     .order("created_at", { ascending: false })
     .limit(500)
-  if (isMissingTable(error)) return migrationRequired()
-  if (error) return json({ success: false, message: "Failed to load sources" }, 500)
+  if (error) return dbFailure(req, "national_offer_sources", error)
 
   const sources = (data ?? []).map((row) => ({ ...row, health: sourceHealth(row as unknown as OfferSource) }))
   return json({ success: true, sources })
@@ -138,7 +158,7 @@ export async function handleCreateSource(req: NextRequest, deps: AutomationDeps 
     .select("id, status")
     .eq("id", input.brand_id)
     .maybeSingle()
-  if (brandError) return json({ success: false, message: "Failed to load brand" }, 500)
+  if (brandError) return dbFailure(req, "national_brands", brandError)
   if (!brand) return json({ success: false, message: "Brand not found", errors: { brand_id: "Brand not found" } }, 422)
   if (brand.status === "archived") {
     return json({ success: false, message: "Archived brands cannot get new sources", errors: { brand_id: "Brand is archived" } }, 422)
@@ -156,11 +176,11 @@ export async function handleCreateSource(req: NextRequest, deps: AutomationDeps 
     })
     .select(SOURCE_COLUMNS)
     .single()
-  if (isMissingTable(error)) return migrationRequired()
   if (error?.code === UNIQUE_VIOLATION) {
     return json({ success: false, message: "This URL is already a source for this brand", errors: { url: "Already added" } }, 409)
   }
-  if (error || !source) return json({ success: false, message: "Failed to create source" }, 500)
+  if (error) return dbFailure(req, "national_offer_sources", error, { unexpectedMessage: "Failed to create source" })
+  if (!source) return json({ success: false, message: "Failed to create source" }, 500)
 
   const created = source as unknown as OfferSource
   const audited = await writeAudit(db, {
@@ -194,8 +214,7 @@ export async function handleUpdateSource(req: NextRequest, id: string, deps: Aut
     .select(SOURCE_COLUMNS)
     .eq("id", id)
     .maybeSingle()
-  if (isMissingTable(loadError)) return migrationRequired()
-  if (loadError) return json({ success: false, message: "Failed to load source" }, 500)
+  if (loadError) return dbFailure(req, "national_offer_sources", loadError)
   if (!current) return json({ success: false, message: "Source not found" }, 404)
 
   const before = current as unknown as OfferSource
@@ -215,7 +234,7 @@ export async function handleUpdateSource(req: NextRequest, id: string, deps: Aut
   if (error?.code === CHECK_VIOLATION) {
     return json({ success: false, message: "Record permission and terms verification before enabling" }, 422)
   }
-  if (error) return json({ success: false, message: "Failed to update source" }, 500)
+  if (error) return dbFailure(req, "national_offer_sources", error, { unexpectedMessage: "Failed to update source" })
   if (!updated) return json({ success: false, message: "This source changed in another session. Reload and try again." }, 409)
 
   const after = updated as unknown as OfferSource
@@ -260,15 +279,15 @@ export async function handleGetSettings(req: NextRequest, deps: AutomationDeps =
     .select(SETTINGS_COLUMNS)
     .eq("id", SETTINGS_ID)
     .maybeSingle()
-  if (isMissingTable(error) || (!error && !settings)) return migrationRequired()
-  if (error) return json({ success: false, message: "Failed to load settings" }, 500)
+  if (error) return dbFailure(req, "national_automation_settings", error)
+  if (!settings) return dbFailure(req, "national_automation_settings", null, { kind: "missing_settings" })
 
   const { data: usageRows, error: usageError } = await db
     .from("national_api_usage")
     .select("provider, status, estimated_cost_pence, estimated_units, actual_cost_pence, actual_units, usage_day")
     .eq("usage_month", month)
     .limit(10000)
-  if (usageError) return json({ success: false, message: "Failed to load usage" }, 500)
+  if (usageError) return dbFailure(req, "national_api_usage", usageError)
 
   return json({
     success: true,
@@ -292,8 +311,8 @@ export async function handleUpdateSettings(req: NextRequest, deps: AutomationDep
     .select(SETTINGS_COLUMNS)
     .eq("id", SETTINGS_ID)
     .maybeSingle()
-  if (isMissingTable(loadError) || (!loadError && !current)) return migrationRequired()
-  if (loadError) return json({ success: false, message: "Failed to load settings" }, 500)
+  if (loadError) return dbFailure(req, "national_automation_settings", loadError)
+  if (!current) return dbFailure(req, "national_automation_settings", null, { kind: "missing_settings" })
 
   const beforeRow = current as unknown as AutomationSettings
   if (beforeRow.version !== validation.expectedVersion) {
@@ -311,7 +330,7 @@ export async function handleUpdateSettings(req: NextRequest, deps: AutomationDep
     .eq("version", validation.expectedVersion)
     .select(SETTINGS_COLUMNS)
     .maybeSingle()
-  if (error) return json({ success: false, message: "Failed to save settings" }, 500)
+  if (error) return dbFailure(req, "national_automation_settings", error, { unexpectedMessage: "Failed to save settings" })
   if (!saved) return json({ success: false, message: "Settings changed in another session. Reload and try again." }, 409)
 
   const pick = (values: SettingsValues) => Object.fromEntries(changed.map((key) => [key, values[key as keyof SettingsValues]]))
