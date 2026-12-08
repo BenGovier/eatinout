@@ -20,7 +20,9 @@ import {
   type ScanSource,
   type ScanStore,
   type SourceScanSummary,
+  type VerifiedDates,
 } from "./scan-pipeline"
+import { londonDate } from "./date-readiness"
 import {
   autoPublishPending,
   emptySummary,
@@ -42,6 +44,38 @@ function firstRow<T>(data: unknown, fn: string): T {
 }
 
 /** Production store: every write goes through the service-role database functions, which enforce the rules. */
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
+const isoDay = (value: unknown) => (typeof value === "string" && ISO_DAY.test(value) ? value : null)
+
+/**
+ * Dates previously verified for each automation offer key. The expiry of a published automation offer wins; otherwise
+ * the newest approved candidate's verified dates are used. A published offer's `starts_at` is never used because it
+ * may be the internal availability timestamp rather than a stated promotion start.
+ */
+export function previouslyVerifiedDates(
+  offers: { origin: string; offer_key: string | null; ends_at: string | null; last_verified_at: string | null }[],
+  candidates: { offer_key: string; extracted: { starts_on?: unknown; ends_on?: unknown }; review_status: string; created_at: string }[],
+): Record<string, VerifiedDates> {
+  const dates: Record<string, VerifiedDates> = {}
+  for (const row of candidates) {
+    if (row.review_status !== "approved" || dates[row.offer_key]) continue
+    const startsOn = isoDay(row.extracted?.starts_on)
+    const endsOn = isoDay(row.extracted?.ends_on)
+    if (startsOn || endsOn) dates[row.offer_key] = { startsOn, endsOn, verifiedAt: row.created_at }
+  }
+  for (const row of offers) {
+    if (row.origin !== "automation" || !row.offer_key || !row.ends_at) continue
+    const endsOn = londonDate(row.ends_at)
+    if (!endsOn) continue
+    dates[row.offer_key] = {
+      startsOn: dates[row.offer_key]?.startsOn ?? null,
+      endsOn,
+      verifiedAt: row.last_verified_at ?? dates[row.offer_key]?.verifiedAt ?? null,
+    }
+  }
+  return dates
+}
+
 export function databaseStore(db: SupabaseClient): ScanStore {
   return {
     reserve: (input) => reserveApiBudget(db, input),
@@ -50,26 +84,40 @@ export function databaseStore(db: SupabaseClient): ScanStore {
     async brandContext(brandId) {
       const [brand, offers, candidates] = await Promise.all([
         db.from("national_brands").select("name").eq("id", brandId).maybeSingle<{ name: string }>(),
-        db.from("national_offers").select("id, title, origin, offer_key").eq("brand_id", brandId).limit(500),
+        db.from("national_offers").select("id, title, origin, offer_key, ends_at, last_verified_at").eq("brand_id", brandId).limit(500),
         db
           .from("national_offer_candidates")
-          .select("offer_key, extracted")
+          .select("offer_key, extracted, review_status, created_at")
           .eq("brand_id", brandId)
           .in("review_status", ["pending", "approved"])
           .order("created_at", { ascending: false })
           .limit(500),
       ])
       for (const res of [brand, offers, candidates]) if (res.error) throw new Error(`brand context failed: ${res.error.message}`)
-      const offerRows = (offers.data ?? []) as { id: string; title: string | null; origin: string; offer_key: string | null }[]
+      const offerRows = (offers.data ?? []) as {
+        id: string
+        title: string | null
+        origin: string
+        offer_key: string | null
+        ends_at: string | null
+        last_verified_at: string | null
+      }[]
+      const candidateRows = (candidates.data ?? []) as {
+        offer_key: string
+        extracted: { title?: unknown; starts_on?: unknown; ends_on?: unknown }
+        review_status: string
+        created_at: string
+      }[]
       const known = new Map<string, string>()
       for (const row of offerRows) if (row.origin === "automation" && row.offer_key && row.title) known.set(row.offer_key, row.title)
-      for (const row of (candidates.data ?? []) as { offer_key: string; extracted: { title?: unknown } }[]) {
+      for (const row of candidateRows) {
         if (!known.has(row.offer_key) && typeof row.extracted?.title === "string") known.set(row.offer_key, row.extracted.title)
       }
       return {
         brandName: brand.data?.name ?? "Unknown brand",
         manualOffers: offerRows.filter((row) => row.origin === "manual").map((row) => ({ id: row.id, title: row.title })),
         knownOffers: [...known].map(([offerKey, title]) => ({ offerKey, title })),
+        verifiedDates: previouslyVerifiedDates(offerRows, candidateRows),
       }
     },
     async recordExtraction(input) {

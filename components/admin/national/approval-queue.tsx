@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { PageHeader } from "@/components/admin/patterns/page-header"
 import type { DbDiagnostic } from "@/lib/national/automation/db-diagnostics"
 import { describeAutomationReason, storedArtworkUrl } from "@/lib/national/automation/automation-reasons"
+import { assessDates, DATE_STATUS_LABEL, londonInstant, type DateFields } from "@/lib/national/automation/date-readiness"
 import { DbDiagnosticDetails, readDiagnostic } from "@/components/admin/national/db-diagnostic-details"
 import { ReprocessAction } from "@/components/admin/national/reprocess-action"
 
@@ -144,6 +145,69 @@ function AutomationExceptionNotice({ candidate }: { candidate: Candidate }) {
   )
 }
 
+function formatDay(value: string | null): string {
+  if (!value) return "Not stated"
+  return new Date(`${value}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/London" })
+}
+
+function DateReadinessPanel({ candidate }: { candidate: Candidate }) {
+  const x = candidate.extracted
+  const assessment = assessDates(x as DateFields, new Date())
+  const termsUrl = typeof x.terms_source_url === "string" && /^https:\/\//.test(x.terms_source_url) ? x.terms_source_url : null
+  const verifiedAt = typeof x.previous_verified_at === "string" ? x.previous_verified_at : null
+  const ok = assessment.blockers.length === 0
+  const rows: [string, React.ReactNode][] = [
+    ["Start date", assessment.startsOn ? formatDay(assessment.startsOn) : "Not stated by the source"],
+    ["Expiry date", formatDay(assessment.endsOn)],
+    ["Status", DATE_STATUS_LABEL[assessment.status]],
+    [
+      "Terms source",
+      termsUrl ? (
+        <a href={termsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 break-all underline underline-offset-4">
+          {termsUrl}
+          <ExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="sr-only">(opens in a new tab)</span>
+        </a>
+      ) : (
+        "No terms page was read for this offer"
+      ),
+    ],
+    ["Last verified", verifiedAt ? new Date(verifiedAt).toLocaleString("en-GB", { timeZone: "Europe/London" }) : "Not verified before"],
+  ]
+  return (
+    <section aria-labelledby="dates-heading" className="flex flex-col gap-2 rounded-md border border-border p-3 text-sm">
+      <h3 id="dates-heading" className="flex items-center gap-2 font-medium text-foreground">
+        {ok ? <Check className="size-4 text-primary" aria-hidden="true" /> : <AlertCircle className="size-4" aria-hidden="true" />}
+        Dates and terms
+      </h3>
+      <dl className="flex flex-col gap-1">
+        {rows.map(([label, value]) => (
+          <div key={label} className="flex flex-col gap-0.5 sm:flex-row sm:gap-3">
+            <dt className="w-28 shrink-0 text-muted-foreground">{label}</dt>
+            <dd className="text-foreground">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {assessment.previousEndsOn ? (
+        <p className="leading-relaxed text-foreground">
+          Previously verified expiry: {formatDay(assessment.previousEndsOn)}.{" "}
+          {assessment.endsOn ? "The latest scan found a different date." : "The latest scan did not find it, so it is kept below until you confirm or change it."}
+        </p>
+      ) : null}
+      {ok ? null : (
+        <>
+          <p className="text-muted-foreground">Held back from automatic publication until resolved:</p>
+          <ul className="flex list-disc flex-col gap-1 pl-5 leading-relaxed text-foreground">
+            {assessment.blockers.map((code) => (
+              <li key={code}>{describeAutomationReason(code)}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  )
+}
+
 function evidenceText(value: unknown): string | null {
   if (typeof value === "string") return value
   if (value && typeof value === "object" && "quote" in value && typeof (value as { quote: unknown }).quote === "string") {
@@ -206,8 +270,10 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
   const [dealLabel, setDealLabel] = useState(text(x.deal_label))
   const [description, setDescription] = useState(text(x.description))
   const [terms, setTerms] = useState(text(x.terms))
-  const [startsAt, setStartsAt] = useState(toDateInput(x.starts_at))
-  const [endsAt, setEndsAt] = useState(toDateInput(x.ends_at))
+  // Candidates store date-only `starts_on`/`ends_on`. A previously verified expiry is kept when the latest scan
+  // omitted it, so approving never clears it unless the reviewer does.
+  const [startsAt, setStartsAt] = useState(toDateInput(x.starts_on ?? x.starts_at))
+  const [endsAt, setEndsAt] = useState(toDateInput(x.ends_on ?? x.previous_ends_on ?? x.ends_at))
   const initialMethod = ["link", "code", "link_and_code"].includes(text(x.redemption_method)) ? text(x.redemption_method) : "link"
   const [method, setMethod] = useState(initialMethod)
   const [destinationUrl, setDestinationUrl] = useState(text(x.destination_url))
@@ -290,8 +356,8 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
             deal_label: dealLabel || null,
             description: description || null,
             terms: terms || null,
-            starts_at: startsAt ? new Date(`${startsAt}T00:00:00Z`).toISOString() : null,
-            ends_at: endsAt ? new Date(`${endsAt}T23:59:59Z`).toISOString() : null,
+            starts_at: startsAt ? londonInstant(startsAt, "00:00:00") : null,
+            ends_at: endsAt ? londonInstant(endsAt, "23:59:59") : null,
             redemption_method: method,
             offer_image_url: imageFile || image === "none" ? null : image,
           },
@@ -399,7 +465,7 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
   const differences = liveMatch
     ? COMPARED_FIELDS.map((field) => {
         const live = text(liveMatch[field as keyof RelatedOffer])
-        const found = text(x[field])
+        const found = text(field === "starts_at" ? x.starts_on ?? x.starts_at : field === "ends_at" ? x.ends_on ?? x.ends_at : x[field])
         const normalise = (v: string) => (field.endsWith("_at") ? toDateInput(v) : v.trim())
         return { field, live, found, changed: normalise(live) !== normalise(found) }
       }).filter((row) => row.changed)
@@ -415,6 +481,8 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
       </DialogHeader>
 
       <AutomationExceptionNotice candidate={candidate} />
+
+      <DateReadinessPanel candidate={candidate} />
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <Badge variant={candidate.candidate_kind === "new" ? "default" : "secondary"}>{KIND_LABEL[candidate.candidate_kind]}</Badge>

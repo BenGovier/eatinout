@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type { VerifiedCandidate } from "./extraction"
 import { storedArtworkUrl } from "./automation-reasons"
+import { assessDates } from "./date-readiness"
 import {
   downloadApprovedImage,
   fetchOwnStorageImage,
@@ -124,6 +125,10 @@ export function buildOfferPayload(
     .filter((part): part is string => Boolean(part))
   const terms = termsParts.length > 0 ? [...new Set(termsParts)].join("\n\n") : null
   if (terms && terms.length > 5000) blockers.push("terms_too_long")
+
+  // Automatic publication needs a verified, current, unchanged expiry. Anything else stays in the Approval Queue
+  // with its reasons; manual approval can still publish it.
+  blockers.push(...assessDates(extracted, ctx.now).blockers)
 
   const confirmedStart = extracted.starts_on ? londonInstant(extracted.starts_on, "00:00:00") : null
   const endsAt = extracted.ends_on ? londonInstant(extracted.ends_on, "23:59:59") : null

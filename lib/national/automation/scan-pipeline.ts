@@ -4,11 +4,13 @@ import { checkTarget, type HostResolver } from "./target-safety"
 import { contentFingerprint, MIN_CONTENT_CHARS, normaliseContent } from "./fingerprint"
 import {
   buildExtractionUserMessage,
+  candidateContentHash,
   contentBudgetChars,
   EXTRACTION_SYSTEM_PROMPT,
   extractLinks,
-  findTermsLink,
+  findTermsLinks,
   identityTokens,
+  type TermsPage,
   MAX_LINKED_TERMS_PAGES,
   matchManualOffer,
   OPENAI_OUTPUT_SCHEMA,
@@ -39,6 +41,8 @@ export type BrandContext = {
   manualOffers: { id: string; title: string | null }[]
   /** Offer keys already known for the brand (automation offers and pending/approved candidates) with their titles. */
   knownOffers: { offerKey: string; title: string }[]
+  /** Dates previously verified for each offer key (published automation offer, else latest approved candidate). */
+  verifiedDates?: Record<string, VerifiedDates>
 }
 
 export type RecordExtractionInput = {
@@ -119,6 +123,55 @@ export type ReprocessTarget = { offerKey: string; contentHash: string; mode: "pe
 
 /** Readable text kept from a linked terms page. */
 export const LINKED_PAGE_MAX_CHARS = 20_000
+/** Terms links recorded per scan; links beyond MAX_LINKED_TERMS_PAGES are recorded as unavailable, not fetched. */
+export const MAX_TERMS_LINKS = 10
+/** Share of the extraction content budget always kept for the offer page itself. */
+export const MIN_MAIN_PAGE_SHARE = 0.4
+
+/**
+ * Model input for one offer page. Promotion terms come first in the budget: the offer page keeps at least
+ * MIN_MAIN_PAGE_SHARE, terms pages fill the rest, and only then does the offer page get any remaining space. A
+ * terms page cut short here is marked truncated so its promotion is held back unless its expiry was still verified.
+ */
+export function prepareExtractionContent(mainMarkdown: string, termsPages: TermsPage[], budget: number): string {
+  const minMain = Math.min(mainMarkdown.length, Math.floor(budget * MIN_MAIN_PAGE_SHARE))
+  let room = Math.max(0, budget - minMain)
+  const blocks: string[] = []
+  for (const page of termsPages) {
+    if (page.status !== "read" || !page.markdown) continue
+    const context = page.context.slice(0, 200).replace(/"/g, "'")
+    const block = `Linked terms page: ${page.url}\nLinked from: "${page.linkText}" near "${context}"\n\n${page.markdown}`
+    const kept = block.slice(0, room)
+    if (kept.length < block.length) page.truncated = true
+    if (kept.length > 0) blocks.push(kept)
+    room = Math.max(0, room - kept.length - 9)
+  }
+  const termsLength = blocks.reduce((sum, block) => sum + block.length + 9, 0)
+  const main = mainMarkdown.slice(0, Math.max(minMain, budget - termsLength))
+  return [main, ...blocks].join("\n\n---\n\n").slice(0, Math.max(budget, main.length))
+}
+
+/** A date verified on an earlier extraction or approval of the same offer. */
+export type VerifiedDates = { startsOn: string | null; endsOn: string | null; verifiedAt: string | null }
+
+/**
+ * Records a previously verified date alongside a new extraction of the same offer. Dates are never copied into
+ * `starts_on` / `ends_on`: the previous value is kept for display and for readiness, which holds the offer back
+ * when the latest extraction omits or changes an expiry that was verified before.
+ */
+export function withPreviousDates(candidate: VerifiedCandidate, previous: VerifiedDates | undefined): VerifiedCandidate {
+  if (!previous || (!previous.endsOn && !previous.startsOn)) return candidate
+  const extracted = {
+    ...candidate.extracted,
+    previous_starts_on: previous.startsOn,
+    previous_ends_on: previous.endsOn,
+    previous_verified_at: previous.verifiedAt,
+  }
+  // The previous dates take part in the content hash only when they differ, so an unchanged offer is not
+  // recorded as changed merely because its history is now attached.
+  const differs = previous.endsOn !== candidate.extracted.ends_on || previous.startsOn !== candidate.extracted.starts_on
+  return { ...candidate, extracted, contentHash: differs ? candidateContentHash(extracted) : candidate.contentHash }
+}
 
 /**
  * Fetches one linked page under its own budget reservation and the same host checks as the offer page.
@@ -126,16 +179,16 @@ export const LINKED_PAGE_MAX_CHARS = 20_000
  */
 async function scrapeLinkedPage(
   deps: PipelineDeps,
-  input: { runId: string; leaseOwner: string; source: ScanSource; url: string; unsettled: string[] },
+  input: { runId: string; leaseOwner: string; source: ScanSource; url: string; unsettled: string[]; index: number },
 ): Promise<string | null> {
   const { store, config } = deps
-  const { runId, leaseOwner, source, url, unsettled } = input
+  const { runId, leaseOwner, source, url, unsettled, index } = input
   if (!config.firecrawlApiKey) return null
   const target = await checkTarget(url, source.allowed_host, deps.resolve)
   if (!target.ok) return null
   const reservation = await store.reserve({
     provider: "firecrawl",
-    idempotencyKey: `scrape:${runId}:${source.id}:terms`,
+    idempotencyKey: `scrape:${runId}:${source.id}:terms${index === 0 ? "" : `:${index}`}`,
     scanRunId: runId,
     sourceId: source.id,
     estimatedCredits: FIRECRAWL_CREDITS_RESERVED_PER_SCRAPE,
@@ -300,8 +353,37 @@ export async function scanSource(
 
   const normalised = normaliseContent(scraped.markdown)
   if (normalised.length < MIN_CONTENT_CHARS) return fail("content_incomplete", scraped.siteStatus)
-  const fingerprint = contentFingerprint(normalised)
   const excerpt = normalised.slice(0, 2000)
+
+  // ---- Promotion terms pages (bounded) -------------------------------------------------------------
+  // Each promotion's own terms link is followed, up to MAX_LINKED_TERMS_PAGES per scan under the usual budget
+  // reservations. A link that cannot be fetched (budget, host checks, provider failure, or over the per-scan cap)
+  // is kept as "unavailable" so the promotion it belongs to is held back rather than published without its terms.
+  const pageUrl = scraped.finalUrl ?? target.url
+  const links = extractLinks(scraped.markdown, pageUrl)
+  const termsPages: TermsPage[] = []
+  for (const [index, link] of findTermsLinks(scraped.markdown, pageUrl, source.allowed_host).slice(0, MAX_TERMS_LINKS).entries()) {
+    const fetched =
+      index < MAX_LINKED_TERMS_PAGES
+        ? await scrapeLinkedPage(deps, { runId, leaseOwner, source, url: link.url, unsettled, index })
+        : null
+    termsPages.push({
+      url: link.url,
+      linkText: link.text,
+      context: link.context,
+      status: fetched ? "read" : "unavailable",
+      markdown: fetched ? fetched.slice(0, LINKED_PAGE_MAX_CHARS) : null,
+      truncated: Boolean(fetched && fetched.length > LINKED_PAGE_MAX_CHARS),
+    })
+  }
+  // Change detection covers the promotion terms as well as the offer page, so a terms-only change (for example a
+  // new expiry date) is extracted again. With no terms links the fingerprint is the offer page's, as before.
+  const fingerprint =
+    termsPages.length === 0
+      ? contentFingerprint(normalised)
+      : contentFingerprint(
+          [normalised, ...termsPages.map((page) => `${page.url}\n${page.markdown ? normaliseContent(page.markdown) : "unavailable"}`)].join("\n---\n"),
+        )
 
   if (source.last_extraction_status === "succeeded" && source.last_extracted_content_hash === fingerprint) {
     return record({
@@ -329,24 +411,13 @@ export async function scanSource(
   // ---- OpenAI ----------------------------------------------------------------------------------
   if (!config.openaiApiKey) return changedButNotExtracted("provider_not_configured", "skipped")
 
-  // ---- Linked terms page (bounded, optional) ------------------------------------------------------
-  // The fingerprint above covers the offer page only, so unchanged-page skipping is unaffected. Any failure here
-  // leaves the scan working from the offer page alone.
-  let combinedMarkdown = scraped.markdown
-  const links = extractLinks(scraped.markdown, scraped.finalUrl ?? target.url)
-  const termsLink = findTermsLink(scraped.markdown, scraped.finalUrl ?? target.url, source.allowed_host)
-  if (termsLink && MAX_LINKED_TERMS_PAGES > 0) {
-    const linked = await scrapeLinkedPage(deps, { runId, leaseOwner, source, url: termsLink.url, unsettled })
-    if (linked) {
-      combinedMarkdown = `${scraped.markdown}\n\n---\nLinked page: ${termsLink.url}\n\n${linked.slice(0, LINKED_PAGE_MAX_CHARS)}`
-      links.push(...extractLinks(linked, termsLink.url))
-    }
-  }
-  const combinedNormalised = combinedMarkdown === scraped.markdown ? normalised : normaliseContent(combinedMarkdown)
-
   const brand = await store.brandContext(source.brand_id)
   const overhead = EXTRACTION_SYSTEM_PROMPT.length + buildExtractionUserMessage({ brandName: brand.brandName, pageUrl: target.url, content: "" }).length
-  const pageContent = combinedMarkdown.slice(0, contentBudgetChars(deps.limits.maxInputTokensPerExtraction, overhead))
+  const pageContent = prepareExtractionContent(
+    scraped.markdown,
+    termsPages,
+    contentBudgetChars(deps.limits.maxInputTokensPerExtraction, overhead),
+  )
   const user = buildExtractionUserMessage({ brandName: brand.brandName, pageUrl: target.url, content: pageContent })
   const estimatedInputTokens = estimateTokens(EXTRACTION_SYSTEM_PROMPT) + estimateTokens(user)
   const maxOutputTokens = deps.limits.maxOutputTokensPerExtraction
@@ -397,16 +468,18 @@ export async function scanSource(
 
   const parsed = parseAndVerify(extracted.content, {
     brandId: source.brand_id,
-    normalisedContent: combinedNormalised,
-    rawContent: combinedMarkdown,
+    normalisedContent: normalised,
+    rawContent: scraped.markdown,
     allowedHost: source.allowed_host,
-    pageUrl: scraped.finalUrl ?? target.url,
+    pageUrl,
     links,
+    termsPages,
   })
   if (!parsed.ok) return changedButNotExtracted(parsed.code, "failed")
 
   const candidates = reconcileOfferKeys(parsed.candidates, brand.knownOffers)
     .slice(0, 25)
+    .map((candidate) => withPreviousDates(candidate, brand.verifiedDates?.[candidate.offerKey]))
     .map((candidate) => ({
       offer_key: candidate.offerKey,
       content_hash: candidate.contentHash,

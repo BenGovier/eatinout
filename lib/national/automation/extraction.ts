@@ -1,5 +1,6 @@
 import { z } from "zod"
-import { normaliseForMatch, sha256Hex } from "./fingerprint"
+import { normaliseContent, normaliseForMatch, sha256Hex } from "./fingerprint"
+import type { TermsStatus } from "./date-readiness"
 
 export const MAX_OFFERS_PER_PAGE = 10
 export const MIN_EVIDENCE_CHARS = 6
@@ -29,6 +30,7 @@ export const modelOfferSchema = z
     eligible_customers: evidenced(z.string().max(1000)),
     redemption_method: evidenced(z.enum(["link", "code", "link_and_code", "unknown"])),
     redemption_url: evidenced(z.string().max(2048)),
+    open_ended: evidenced(z.boolean()).optional(),
   })
   .strict()
 
@@ -60,6 +62,7 @@ export const OPENAI_OUTPUT_SCHEMA: Record<string, unknown> = {
         required: [
           "title", "deal_label", "description", "discount_percent", "promotional_price", "voucher_code", "start_date",
           "expiry_date", "terms", "location_restrictions", "eligible_customers", "redemption_method", "redemption_url",
+          "open_ended",
         ],
         properties: {
           title: evidencedJson(nullable("string")),
@@ -75,6 +78,7 @@ export const OPENAI_OUTPUT_SCHEMA: Record<string, unknown> = {
           eligible_customers: evidencedJson(nullable("string")),
           redemption_method: evidencedJson({ type: ["string", "null"], enum: ["link", "code", "link_and_code", "unknown", null] }),
           redemption_url: evidencedJson(nullable("string")),
+          open_ended: evidencedJson(nullable("boolean")),
         },
       },
     },
@@ -93,11 +97,15 @@ export const EXTRACTION_SYSTEM_PROMPT = [
   "Dates must be YYYY-MM-DD and only when the page gives a specific day for that offer. UK pages write dates",
   "day first: '3rd November 2026' and '03/11/2026' are both 2026-11-03. When the page gives a period such as",
   "'3rd November to 24th December 2026', the first date is start_date and the second is expiry_date.",
+  "open_ended: true only when the page explicitly says the promotion has no end date (for example 'until further",
+  "notice' or 'ongoing'); otherwise null. A missing expiry date is not evidence that a promotion is open-ended.",
   "deal_label: a short customer-facing label of at most 40 characters stated on the page, such as '£20',",
   "'2 for 1' or '25% off'.",
   "terms: the offer's own terms, restrictions and conditions, as short separate sentences that each follow the",
-  "page's wording closely. Leave out general website terms that are not about this offer. The page may include",
-  "a linked terms page after a 'Linked page:' line; use it for this offer's terms.",
+  "page's wording closely. Leave out general website terms that are not about this offer. The page may be",
+  "followed by linked terms pages, each after a 'Linked terms page:' line naming the link it came from. Use a",
+  "terms page only for the promotion that link belongs to, and never take one promotion's terms or dates from",
+  "another promotion's terms.",
   "discount_percent only when a percentage discount is stated. promotional_price only when a price is stated,",
   "written as shown (for example £9.99). voucher_code only when a code to enter is shown.",
   "redemption_method: 'code' if a voucher code is needed, 'link' if claimed by booking or ordering online or",
@@ -144,6 +152,18 @@ export type VerifiedCandidate = {
     missing_fields: string[]
     /** Fields filled deterministically from other verified evidence rather than from their own quote. */
     derived_fields?: string[]
+    /** True only when the source explicitly states the promotion has no end date. */
+    open_ended?: boolean
+    /** Start and expiry were both stated but the expiry is before the start. */
+    date_conflict?: boolean
+    terms_status?: TermsStatus
+    terms_source_url?: string | null
+    /** The promotion's terms page was cut short before it could be read in full. */
+    terms_truncated?: boolean
+    /** A previously verified date for the same offer, kept for comparison and display only. */
+    previous_starts_on?: string | null
+    previous_ends_on?: string | null
+    previous_verified_at?: string | null
   }
   evidence: Record<string, string>
 }
@@ -155,8 +175,46 @@ export type VerifyContext = {
   allowedHost: string
   /** Official offer page; relative links are resolved against it. */
   pageUrl?: string
-  /** Links found on the scanned pages (main page and any followed terms page). */
+  /** Links found on the scanned offer page. */
   links?: PageLink[]
+  /** Every terms page the scan followed for this offer page; `parseAndVerify` assigns them to promotions. */
+  termsPages?: TermsPage[]
+  /** Terms pages assigned to this promotion. Undefined when the scan followed no terms links. */
+  ownTermsPages?: TermsPage[]
+  /** Followed terms pages that could not be tied to any promotion on the page. */
+  unassignedTermsPages?: number
+  /** Every promotion title on the page, so another promotion's terms sections can be excluded. */
+  offerTitles?: string[]
+  offerIndex?: number
+}
+
+const OPEN_ENDED_WORDS = /\b(until further notice|ongoing|no (set |fixed )?(end|expiry|closing) date|no expiry|does not expire|never expires|permanent(ly)?|indefinite(ly)?|all year round)\b/
+
+/** The offer page plus only this promotion's sections of its own terms pages. */
+function withOwnTerms(ctx: VerifyContext): { ctx: VerifyContext; termsStatus: TermsStatus; termsUrl: string | null; truncated: boolean } {
+  const own = ctx.ownTermsPages ?? []
+  const read = own.filter((page) => page.status === "read" && page.markdown)
+  const termsStatus: TermsStatus =
+    read.length > 0 ? "read" : own.length > 0 ? "unavailable" : (ctx.unassignedTermsPages ?? 0) > 0 ? "unmatched" : "not_linked"
+  const termsUrl = (read[0] ?? own[0])?.url ?? null
+  const truncated = read.some((page) => page.truncated)
+  if (read.length === 0) return { ctx, termsStatus, termsUrl, truncated }
+  const titles = ctx.offerTitles ?? []
+  const sections = read.map(
+    (page) => `Linked terms page: ${page.url}\n\n${ownedTermsText(page.markdown!, ctx.offerIndex ?? 0, titles)}`,
+  )
+  const rawContent = [ctx.rawContent, ...sections].join("\n\n---\n\n")
+  return {
+    ctx: {
+      ...ctx,
+      rawContent,
+      normalisedContent: normaliseContent(rawContent),
+      links: [...(ctx.links ?? []), ...read.flatMap((page) => extractLinks(page.markdown!, page.url))],
+    },
+    termsStatus,
+    termsUrl,
+    truncated,
+  }
 }
 
 export type PageLink = { text: string; url: string }
@@ -197,36 +255,177 @@ export function extractLinks(markdown: string, baseUrl: string): PageLink[] {
 const TERMS_LINK_TEXT = /\b(terms|conditions|t ?& ?cs?|t and cs?|small print)\b/
 const TERMS_PATH = /(terms|conditions|t-and-c|tandc|t-cs)/
 const OFFER_WORDS = /\b(offer|promotion|promo|deal|discount)\b/
+/** Wording used on a promotion's own card to point at its terms ("T&Cs apply", "Full terms", "See terms"). */
+const PROMO_TERMS_TEXT = /\b(t ?& ?cs? apply|t and cs? apply|terms apply|terms (and|&) conditions apply|conditions apply|full terms|see terms|view terms|read terms|offer terms|promotion terms|key terms)\b/
+/** Site-wide policies that are never a promotion's terms. */
+const SITE_POLICY = /\b(privacy|cookies?|terms of (use|service|website|sale|trade)|website terms|site terms|accessibility|modern slavery|gift card terms)\b/
+/** Signals in the text around a link that it sits on a promotion. */
+const PROMO_CONTEXT = /(£\s?\d|\d+ ?%|\b(off|offer|deal|promotion|free|valid|save|starter|main|menu)\b)/
 
-/** Maximum extra pages fetched per source scan to read an offer's linked terms. */
-export const MAX_LINKED_TERMS_PAGES = 1
+/** Maximum extra pages fetched per source scan to read promotions' linked terms. */
+export const MAX_LINKED_TERMS_PAGES = 3
+
+/** A promotion's terms link with the nearby text (card heading and wording) that identifies its promotion. */
+export type TermsLink = PageLink & { context: string }
+
+/** A linked terms page as handled during a scan. `markdown` is set only when the page was read. */
+export type TermsPage = {
+  url: string
+  linkText: string
+  context: string
+  status: "read" | "unavailable"
+  markdown: string | null
+  truncated: boolean
+}
+
+const HEADING_LINE = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$|^\s*\*\*([^*]{3,200})\*\*\s*$/
+
+/** Nearest heading above a position plus the text between it and the position, at most 400 characters. */
+function linkContext(markdown: string, index: number): string {
+  const before = markdown.slice(Math.max(0, index - 2000), index)
+  const lines = before.split("\n")
+  let headingAt = -1
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    if (HEADING_LINE.test(lines[i])) {
+      headingAt = i
+      break
+    }
+  }
+  const heading = headingAt >= 0 ? lines[headingAt] : ""
+  const body = (headingAt >= 0 ? lines.slice(headingAt + 1) : lines).join(" ")
+  const clean = (value: string) =>
+    value.replace(/!\[([^\]]*)\]\([^)]*\)/g, " $1 ").replace(/\[([^\]]*)\]\([^)]*\)/g, " $1 ").replace(/[#*_>`|]+/g, " ")
+  return `${clean(heading)} ${clean(body).slice(-400)}`.replace(/\s+/g, " ").trim()
+}
 
 /**
- * The offer-specific terms page linked from an offer page, on the approved host. Generic site-wide terms are
- * only followed when the link wording says it is about an offer. Returns null when the page is itself a terms page.
+ * Every promotion terms link on an offer page, on the approved host, best first. A link qualifies when its wording
+ * or path is about terms and it is tied to a promotion: by generic card wording ("T&Cs apply", "Full terms"), by
+ * offer wording, by sharing words with the page address, or by sitting next to promotional text. Site-wide
+ * policies are never followed. Returns nothing when the page is itself a terms page.
  */
-export function findTermsLink(markdown: string, pageUrl: string, allowedHost: string): PageLink | null {
+export function findTermsLinks(markdown: string, pageUrl: string, allowedHost: string): TermsLink[] {
   let pagePath: string
   try {
     pagePath = decodeURIComponent(new URL(pageUrl).pathname).toLowerCase()
   } catch {
-    return null
+    return []
   }
-  if (TERMS_PATH.test(pagePath)) return null
+  if (TERMS_PATH.test(pagePath)) return []
   const pageTokens = new Set(identityTokens(pagePath.replace(/[/_-]+/g, " ")))
-  const ranked = extractLinks(markdown, pageUrl)
-    .filter((link) => hostAllowed(link.url, allowedHost) && !sameUrl(link.url, pageUrl))
-    .map((link) => {
-      const text = normaliseForMatch(link.text)
-      const path = decodeURIComponent(new URL(link.url).pathname).toLowerCase()
-      if (!TERMS_LINK_TEXT.test(text) && !TERMS_PATH.test(path)) return null
-      const shared = identityTokens(path.replace(/[/_-]+/g, " ")).filter((token) => pageTokens.has(token)).length
-      if (shared === 0 && !OFFER_WORDS.test(text) && !OFFER_WORDS.test(path)) return null
-      return { link, score: shared * 2 + (OFFER_WORDS.test(text) ? 1 : 0) }
-    })
-    .filter((entry): entry is { link: PageLink; score: number } => entry !== null)
-    .sort((a, b) => b.score - a.score)
-  return ranked[0]?.link ?? null
+  const withoutImages = markdown.replace(/!\[([^\]]{0,300})\]\([^)\s]{1,2048}(?:\s+"[^"]{0,200}")?\)/g, " $1 ")
+  const found = new Map<string, { link: TermsLink; score: number }>()
+  for (const match of withoutImages.matchAll(/\[([^\]]{0,400})\]\(([^)\s]{1,2048})(?:\s+"[^"]{0,200}")?\)/g)) {
+    let url: URL
+    try {
+      url = new URL(match[2], pageUrl)
+    } catch {
+      continue
+    }
+    if (url.protocol !== "https:" || url.username || url.password) continue
+    url.hash = ""
+    const href = url.toString()
+    if (!hostAllowed(href, allowedHost) || sameUrl(href, pageUrl)) continue
+    const linkText = match[1].replace(/\s+/g, " ").trim()
+    const text = normaliseForMatch(linkText)
+    const path = decodeURIComponent(url.pathname).toLowerCase()
+    if (!TERMS_LINK_TEXT.test(text) && !TERMS_PATH.test(path)) continue
+    if (SITE_POLICY.test(text) || SITE_POLICY.test(path.replace(/[/_-]+/g, " "))) continue
+    const context = linkContext(withoutImages, match.index ?? 0)
+    const shared = identityTokens(path.replace(/[/_-]+/g, " ")).filter((token) => pageTokens.has(token)).length
+    const promoText = PROMO_TERMS_TEXT.test(text)
+    const offerWords = OFFER_WORDS.test(text) || OFFER_WORDS.test(path)
+    const nearPromotion = PROMO_CONTEXT.test(normaliseForMatch(context))
+    if (shared === 0 && !promoText && !offerWords && !nearPromotion) continue
+    const score = shared * 2 + (offerWords ? 1 : 0) + (promoText ? 1 : 0)
+    const existing = found.get(href)
+    if (existing) {
+      // One terms page linked from several cards: keep every card's context so each promotion can be matched.
+      existing.link.context = `${existing.link.context} | ${context}`.slice(0, 1600)
+      existing.score = Math.max(existing.score, score)
+    } else {
+      found.set(href, { link: { text: linkText, url: href, context }, score })
+    }
+  }
+  return [...found.values()].sort((a, b) => b.score - a.score).map((entry) => entry.link)
+}
+
+/** The best promotion terms link on a page, or null. */
+export function findTermsLink(markdown: string, pageUrl: string, allowedHost: string): PageLink | null {
+  const [best] = findTermsLinks(markdown, pageUrl, allowedHost)
+  return best ? { text: best.text, url: best.url } : null
+}
+
+/** Identifying words of an offer title that can tell one promotion from another. */
+function promotionWords(title: string): string[] {
+  return identityTokens(title).filter((word) => !GENERIC_LINK_WORDS.has(word) && !TERMS_WORDS.has(word))
+}
+
+const TERMS_WORDS = new Set(["terms", "conditions", "condition", "apply", "full", "see", "view", "read", "small", "print"])
+
+function sharedWords(title: string, text: string): number {
+  const other = new Set(identityTokens(text))
+  return promotionWords(title).filter((word) => other.has(word)).length
+}
+
+function headingsOf(markdown: string): string {
+  return markdown
+    .split("\n")
+    .filter((line) => HEADING_LINE.test(line))
+    .join(" ")
+}
+
+/**
+ * Which promotions (by index into `titles`) each terms page belongs to. A page goes to the single promotion its
+ * link context, link wording or address matches best. When that is a tie, a read page is shared only by the tied
+ * promotions its own headings name; each then sees only its own sections (see `ownedTermsText`). A page that
+ * cannot be tied to a promotion belongs to none, so its terms and dates are never used.
+ */
+export function assignTermsPages(titles: string[], pages: TermsPage[]): number[][] {
+  return pages.map((page) => {
+    if (titles.length === 1) return [0]
+    let path = ""
+    try {
+      path = decodeURIComponent(new URL(page.url).pathname).replace(/[/_.-]+/g, " ")
+    } catch {
+      path = ""
+    }
+    const linkScores = titles.map((title) => sharedWords(title, `${page.linkText} ${page.context} ${path}`))
+    const best = Math.max(0, ...linkScores)
+    const winners = titles.map((_, index) => index).filter((index) => best > 0 && linkScores[index] === best)
+    if (winners.length === 1) return winners
+    if (!page.markdown) return []
+    const headings = headingsOf(page.markdown)
+    const pool = winners.length > 1 ? winners : titles.map((_, index) => index)
+    return pool.filter((index) => sharedWords(titles[index], headings) > 0)
+  })
+}
+
+/**
+ * The parts of a terms page that apply to one promotion: sections whose heading names this promotion, sections
+ * under them, and general sections that name no promotion. Sections headed by another promotion are removed.
+ */
+export function ownedTermsText(markdown: string, titleIndex: number, titles: string[]): string {
+  if (titles.length <= 1) return markdown
+  const stack: { level: number; owner: number | null }[] = []
+  let owner: number | null = null
+  const kept: string[] = []
+  for (const line of markdown.split("\n")) {
+    const heading = line.match(HEADING_LINE)
+    if (heading) {
+      const level = heading[1] ? heading[1].length : 7
+      const text = heading[2] ?? heading[3] ?? ""
+      while (stack.length > 0 && stack[stack.length - 1].level >= level) stack.pop()
+      const scores = titles.map((title) => sharedWords(title, text))
+      const best = Math.max(0, ...scores)
+      const matches = scores.filter((score) => best > 0 && score === best).length
+      const named = best > 0 && matches === 1 ? scores.indexOf(best) : null
+      owner = named ?? (stack.length > 0 ? stack[stack.length - 1].owner : null)
+      stack.push({ level, owner })
+    }
+    if (owner === null || owner === titleIndex) kept.push(line)
+  }
+  return kept.join("\n")
 }
 
 /**
@@ -301,10 +500,18 @@ export function parseOfferDate(value: string | null): string | null {
     const year = numeric[3].length === 2 ? 2000 + Number(numeric[3]) : Number(numeric[3])
     return valid(year, Number(numeric[2]), Number(numeric[1]))
   }
-  const named = text.match(/^(?:[a-z]+day )?(\d{1,2})(?:st|nd|rd|th)?(?: of)? ([a-z]{3,9})\.? (\d{4})$/)
+  const dayName = "(?:(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*\\.? )?"
+  const monthIndex = (word: string) => MONTHS.findIndex((name) => name.startsWith(word.slice(0, 3)) && name.startsWith(word))
+  const named = text.match(new RegExp(`^${dayName}(\\d{1,2})(?:st|nd|rd|th)?(?: of)? ([a-z]{3,9})\\.? (\\d{4})$`))
   if (named) {
-    const month = MONTHS.findIndex((name) => name.startsWith(named[2].slice(0, 3)) && name.startsWith(named[2]))
+    const month = monthIndex(named[2])
     if (month >= 0) return valid(Number(named[3]), month + 1, Number(named[1]))
+  }
+  // Month written first ("November 3rd 2026") is unambiguous because the month is a word.
+  const monthFirst = text.match(new RegExp(`^${dayName}([a-z]{3,9})\\.? (\\d{1,2})(?:st|nd|rd|th)? (\\d{4})$`))
+  if (monthFirst) {
+    const month = monthIndex(monthFirst[1])
+    if (month >= 0) return valid(Number(monthFirst[3]), month + 1, Number(monthFirst[2]))
   }
   return null
 }
@@ -385,6 +592,9 @@ function dateInQuote(iso: string, quote: string, keywords: RegExp): boolean {
   const dayPattern = new RegExp(`\\b0?${d}(st|nd|rd|th)?\\b`)
   const named = dayPattern.test(q) && (q.includes(monthName) || new RegExp(`\\b${monthName.slice(0, 3)}\\b`).test(q))
   const numeric = new RegExp(`\\b0?${d}[/.-]0?${m}([/.-](${year}|${year.slice(2)}))?\\b`).test(q) || q.includes(iso)
+  // A quote that states years must state this one, or the following year for a range crossing New Year.
+  const years = q.match(/\b20\d{2}\b/g)
+  if (years && !years.includes(year) && !years.includes(String(Number(year) + 1))) return false
   return named || numeric
 }
 
@@ -399,7 +609,8 @@ const CODE_WORDS = /\b(code|voucher|promo|coupon|use|enter|apply)\b/
  * quote itself states the value in context. Unsupported fields become null and are listed; a candidate with
  * no supported title, or with no supported deal information at all, is dropped.
  */
-export function verifyOffer(offer: ModelOffer, ctx: VerifyContext): VerifiedCandidate | null {
+export function verifyOffer(offer: ModelOffer, pageCtx: VerifyContext): VerifiedCandidate | null {
+  const { ctx, termsStatus, termsUrl, truncated } = withOwnTerms(pageCtx)
   const unsupported: string[] = []
   const evidence: Record<string, string> = {}
   const accept = (field: string, quote: string) => {
@@ -491,10 +702,22 @@ export function verifyOffer(offer: ModelOffer, ctx: VerifyContext): VerifiedCand
   }
   const startsOn = checkDate("start_date", START_WORDS)
   let endsOn = checkDate("expiry_date", END_WORDS)
+  let dateConflict = false
   if (startsOn && endsOn && endsOn < startsOn) {
     unsupported.push("expiry_date")
     delete evidence.expiry_date
     endsOn = null
+    dateConflict = true
+  }
+
+  let openEnded = false
+  const openEndedField = offer.open_ended
+  if (openEndedField?.value === true) {
+    const quote = openEndedField.evidence
+    if (!endsOn && quoteOnPage(quote, ctx.normalisedContent) && OPEN_ENDED_WORDS.test(normaliseForMatch(quote))) {
+      openEnded = true
+      accept("open_ended", quote)
+    } else unsupported.push("open_ended")
   }
 
   let redemptionUrl: string | null = null
@@ -583,6 +806,11 @@ export function verifyOffer(offer: ModelOffer, ctx: VerifyContext): VerifiedCand
     unsupported_fields: [...new Set(unsupported)].filter((field) => !derived.includes(field)),
     missing_fields: missing,
     derived_fields: derived,
+    open_ended: openEnded,
+    date_conflict: dateConflict,
+    terms_status: termsStatus,
+    terms_source_url: termsUrl,
+    terms_truncated: truncated,
   }
   return {
     offerKey: offerKey(ctx.brandId, extracted.title, extracted.eligible_customers),
@@ -664,8 +892,19 @@ export function parseAndVerify(content: string | null, ctx: VerifyContext): Pars
   const seen = new Set<string>()
   const candidates: VerifiedCandidate[] = []
   let dropped = 0
-  for (const offer of parsed.data.offers.slice(0, MAX_OFFERS_PER_PAGE)) {
-    const verified = verifyOffer(offer, ctx)
+  const offers = parsed.data.offers.slice(0, MAX_OFFERS_PER_PAGE)
+  const titles = offers.map((offer) => offer.title.value?.trim() ?? "")
+  const pages = ctx.termsPages
+  const owners = pages ? assignTermsPages(titles, pages) : []
+  const unassigned = owners.filter((list) => list.length === 0).length
+  for (const [index, offer] of offers.entries()) {
+    const verified = verifyOffer(offer, {
+      ...ctx,
+      ownTermsPages: pages ? pages.filter((_, page) => owners[page].includes(index)) : undefined,
+      unassignedTermsPages: unassigned,
+      offerTitles: titles,
+      offerIndex: index,
+    })
     if (!verified || seen.has(verified.offerKey)) {
       dropped += 1
       continue
