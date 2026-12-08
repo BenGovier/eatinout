@@ -1,21 +1,11 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import Image from "next/image"
-import Link from "next/link"
 import { Tag } from "lucide-react"
+import { BigBrandOfferCard } from "@/components/national/big-brand-offer-card"
+import type { PublicBigBrandOffer } from "@/lib/national/public-offer"
 
-export type BigBrandOffer = {
-  id: string
-  title: string
-  deal_label: string
-  description: string | null
-  terms: string | null
-  offer_image_url: string
-  starts_at: string
-  ends_at: string | null
-  brand: { name: string; slug: string; logo_url: string }
-}
+export type BigBrandOffer = PublicBigBrandOffer
 
 type LoadState =
   | { status: "loading" }
@@ -97,33 +87,8 @@ export function BigBrandsCarousel() {
       {hasOffers && (
         <ul className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 scrollbar-hide">
           {offers.map((offer) => (
-            <li key={offer.id} className={CARD_CLASS}>
-              <Link
-                href={`/big-brands/${offer.id}`}
-                className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC3545] focus-visible:ring-offset-2"
-              >
-              <div className="relative aspect-video w-full bg-gray-100">
-                <Image src={offer.offer_image_url} alt={offer.title} fill sizes="320px" className="object-cover" />
-                <span className="absolute left-3 top-3 rounded-md bg-[#DC3545] px-2 py-1 text-xs font-bold text-white">
-                  {offer.deal_label}
-                </span>
-              </div>
-              <div className="flex items-center gap-3 p-3">
-                <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-gray-100 bg-white">
-                  <Image
-                    src={offer.brand.logo_url}
-                    alt={`${offer.brand.name} logo`}
-                    fill
-                    sizes="44px"
-                    className="object-contain p-1"
-                  />
-                </div>
-                <div className="min-w-0">
-                  <p className="line-clamp-2 text-sm font-bold text-gray-900">{offer.title}</p>
-                  <p className="truncate text-xs text-gray-500">{offer.brand.name}</p>
-                </div>
-              </div>
-              </Link>
+            <li key={offer.id} className={`${CARD_CLASS} flex`}>
+              <BigBrandOfferCard offer={offer} />
             </li>
           ))}
         </ul>

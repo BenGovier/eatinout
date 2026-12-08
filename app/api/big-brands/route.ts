@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import { publicImageUrl, type PublicBigBrandOffer } from "@/lib/national/public-offer"
 
 export const dynamic = "force-dynamic"
 
@@ -30,17 +31,7 @@ type OfferRow = {
   ends_at: string | null
 }
 
-export type PublicBigBrandOffer = {
-  id: string
-  title: string
-  deal_label: string
-  description: string | null
-  terms: string | null
-  offer_image_url: string
-  starts_at: string
-  ends_at: string | null
-  brand: { name: string; slug: string; logo_url: string }
-}
+export type { PublicBigBrandOffer }
 
 function hasText(value: string | null | undefined): value is string {
   return typeof value === "string" && value.trim() !== ""
@@ -98,8 +89,6 @@ export async function GET() {
       .in("brand_id", [...brandsById.keys()])
       .lte("starts_at", nowIso)
       .or(`ends_at.is.null,ends_at.gt."${nowIso}"`)
-      .not("offer_image_url", "is", null)
-      .neq("offer_image_url", "")
       .order("starts_at", { ascending: false })
       .limit(HOMEPAGE_OFFER_LIMIT)
       .returns<OfferRow[]>()
@@ -113,7 +102,7 @@ export async function GET() {
     for (const offer of offers ?? []) {
       const brand = brandsById.get(offer.brand_id)
       if (!brand || !hasText(brand.logo_url)) continue
-      if (!hasText(offer.title) || !hasText(offer.deal_label) || !hasText(offer.offer_image_url)) continue
+      if (!hasText(offer.title) || !hasText(offer.deal_label)) continue
       if (!isLive(offer, now)) continue
 
       publicOffers.push({
@@ -122,7 +111,7 @@ export async function GET() {
         deal_label: offer.deal_label,
         description: offer.description,
         terms: offer.terms,
-        offer_image_url: offer.offer_image_url,
+        offer_image_url: publicImageUrl(offer.offer_image_url),
         starts_at: offer.starts_at as string,
         ends_at: offer.ends_at || null,
         brand: { name: brand.name, slug: brand.slug, logo_url: brand.logo_url },

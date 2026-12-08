@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import { publicImageUrl } from "@/lib/national/public-offer"
 import { OFFER_ID_PATTERN, hasText, isOfferLive as isLive } from "@/lib/national/public-offer-rules"
 
 export const dynamic = "force-dynamic"
@@ -35,7 +36,7 @@ export type PublicBigBrandOfferDetail = {
   deal_label: string
   description: string | null
   terms: string | null
-  offer_image_url: string
+  offer_image_url: string | null
   starts_at: string
   ends_at: string | null
   brand: { name: string; slug: string; logo_url: string }
@@ -71,8 +72,6 @@ export async function GET(_request: Request, { params }: { params: Promise<{ off
       .eq("publication_status", "published")
       .lte("starts_at", nowIso)
       .or(`ends_at.is.null,ends_at.gt."${nowIso}"`)
-      .not("offer_image_url", "is", null)
-      .neq("offer_image_url", "")
       .maybeSingle<OfferRow>()
 
     if (offerError) {
@@ -80,7 +79,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ off
       return unavailable()
     }
     if (!offer || !isLive(offer, now)) return notFound()
-    if (!hasText(offer.title) || !hasText(offer.deal_label) || !hasText(offer.offer_image_url)) return notFound()
+    if (!hasText(offer.title) || !hasText(offer.deal_label)) return notFound()
 
     const { data: brand, error: brandError } = await supabaseAdmin
       .from("national_brands")
@@ -101,7 +100,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ off
       deal_label: offer.deal_label,
       description: offer.description,
       terms: offer.terms,
-      offer_image_url: offer.offer_image_url,
+      offer_image_url: publicImageUrl(offer.offer_image_url),
       starts_at: offer.starts_at as string,
       ends_at: offer.ends_at || null,
       brand: { name: brand.name, slug: brand.slug, logo_url: brand.logo_url },

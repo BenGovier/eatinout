@@ -8,18 +8,10 @@ import { useQuery } from "@tanstack/react-query"
 import { ArrowLeft, CalendarClock, Check, ChevronDown, Copy, ExternalLink, Loader2, Tag } from "lucide-react"
 import { Logo } from "@/components/logo"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { FreeDealMarker } from "@/components/national/big-brand-offer-card"
+import { distinctDealLabel, type PublicBigBrandOffer } from "@/lib/national/public-offer"
 
-type OfferDetail = {
-  id: string
-  title: string
-  deal_label: string
-  description: string | null
-  terms: string | null
-  offer_image_url: string
-  starts_at: string
-  ends_at: string | null
-  brand: { name: string; slug: string; logo_url: string }
-}
+type OfferDetail = PublicBigBrandOffer
 
 class OfferRequestError extends Error {
   constructor(public status: number) {
@@ -144,7 +136,7 @@ function GetDealBar({
           className="flex w-full items-center justify-center gap-2 rounded-full bg-[#DC3545] py-3.5 text-base font-bold text-white shadow-sm hover:bg-[#c82333] disabled:cursor-wait disabled:opacity-80"
         >
           {isClaiming && <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />}
-          {isClaiming ? "Getting your deal..." : "Get Deal"}
+          {isClaiming ? "Getting your offer..." : "Get offer"}
         </button>
         <p id="get-deal-note" className="mt-2 text-center text-xs text-gray-600">
           Free EatinOut account required. No subscription.
@@ -311,20 +303,23 @@ function ClaimableOffer({ offer, offerId }: { offer: OfferDetail; offerId: strin
 }
 
 function OfferContent({ offer }: { offer: OfferDetail }) {
+  const dealLabel = distinctDealLabel(offer.title, offer.deal_label)
   return (
     <article className="mx-auto max-w-xl px-4 pb-40 pt-4">
-      <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-gray-100 bg-gray-50">
-        <Image
-          src={offer.offer_image_url}
-          alt={`${offer.brand.name}: ${offer.title}`}
-          fill
-          priority
-          sizes="(max-width: 576px) 100vw, 544px"
-          className="object-contain"
-        />
-      </div>
+      {offer.offer_image_url && (
+        <div className="relative mb-4 aspect-video w-full overflow-hidden rounded-2xl border border-gray-100 bg-gray-50">
+          <Image
+            src={offer.offer_image_url}
+            alt={`${offer.brand.name}: ${offer.title}`}
+            fill
+            priority
+            sizes="(max-width: 576px) 100vw, 544px"
+            className="object-contain"
+          />
+        </div>
+      )}
 
-      <div className="mt-4 flex items-center gap-3">
+      <div className="flex items-center gap-3">
         <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm">
           <Image
             src={offer.brand.logo_url}
@@ -336,9 +331,14 @@ function OfferContent({ offer }: { offer: OfferDetail }) {
         </div>
         <div className="min-w-0">
           <p className="truncate text-base font-bold text-gray-900">{offer.brand.name}</p>
-          <span className="mt-1 inline-flex rounded-md bg-[#DC3545] px-2 py-0.5 text-xs font-bold text-white">
-            {offer.deal_label}
-          </span>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            {dealLabel && (
+              <span className="inline-flex rounded-md bg-[#DC3545] px-2 py-0.5 text-xs font-bold text-white">
+                {dealLabel}
+              </span>
+            )}
+            <FreeDealMarker />
+          </div>
         </div>
       </div>
 
