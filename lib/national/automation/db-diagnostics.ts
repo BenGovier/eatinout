@@ -20,6 +20,8 @@ export type DbDiagnostic = {
   db_message: string | null
   table: string
   route: string
+  /** HTTP status of the PostgREST response; the only signal when a count-only (HEAD) request fails without a body. */
+  http_status: number | null
   project_ref: string
   environment: string
   occurred_at: string
@@ -120,15 +122,24 @@ export function buildDbDiagnostic(input: {
   kind?: DbFailureKind
   table: string
   route: string
+  httpStatus?: number | null
   now?: Date
 }): DbDiagnostic {
+  const status = typeof input.httpStatus === "number" && input.httpStatus > 0 ? input.httpStatus : null
+  const detail = input.error as { details?: unknown; hint?: unknown } | null | undefined
+  const message =
+    sanitiseDbMessage(input.error?.message) ??
+    sanitiseDbMessage(detail?.details) ??
+    sanitiseDbMessage(detail?.hint) ??
+    (status ? `HTTP ${status} returned without an error body` : null)
   return {
     reference: `NA-${randomUUID().slice(0, 8).toUpperCase()}`,
     kind: input.kind ?? classifyDbError(input.error),
     db_code: codeOf(input.error),
-    db_message: sanitiseDbMessage(input.error?.message),
-    table: input.table,
+    db_message: message,
+    table:   input.table,
     route: input.route,
+    http_status: input.httpStatus ?? null,
     project_ref: supabaseProjectRef(),
     environment: deploymentEnvironment(),
     occurred_at: (input.now ?? new Date()).toISOString(),

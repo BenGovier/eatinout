@@ -13,21 +13,23 @@ import type { DbDiagnostic } from "@/lib/national/automation/db-diagnostics"
 import { DbDiagnosticDetails, readDiagnostic } from "@/components/admin/national/db-diagnostic-details"
 
 type Overview = {
-  pendingCandidates: number
+  /** null means the count could not be loaded; never shown as zero. */
+  pendingCandidates: number | null
   metrics?: {
     windowDays: number
     restaurantsMonitored: number
-    liveOffers: number
-    liveAutomatedOffers: number
-    offersDiscovered: number
-    offersPublished: number
-    offersUpdated: number
-    requiringAttention: number
+    liveOffers: number | null
+    liveAutomatedOffers: number | null
+    offersDiscovered: number | null
+    offersPublished: number | null
+    offersUpdated: number | null
+    requiringAttention: number | null
     lastSuccessfulScanAt: string | null
   }
+  unavailable?: { metric: string; reference: string }[]
   sources: { total: number; scannable: number; failing: number }
   lastRun: { id: string; trigger_type: string; status: string; started_at: string; finished_at: string | null } | null
-  spend: { spentPence: number; heldPence: number }
+  spend: { spentPence: number; heldPence: number } | null
   readiness: { masterSwitch: boolean; firecrawlConfigured: boolean; openaiConfigured: boolean }
 }
 type ScanRow = {
@@ -86,6 +88,10 @@ function ReadinessItem({ ok, label }: { ok: boolean; label: string }) {
     </li>
   )
 }
+
+const UNAVAILABLE = "Unavailable"
+const figure = (value: number | null | undefined) => (value == null ? UNAVAILABLE : String(value))
+const isUnavailable = (o: Overview, metric: string) => Boolean(o.unavailable?.some((u) => u.metric === metric))
 
 function Stat({ label, value, href }: { label: string; value: string; href?: string }) {
   const body = (
@@ -158,7 +164,7 @@ export function OfferDiscovery() {
           <Link href="/admin/national/approvals">
             <AlertCircle className="size-5" aria-hidden="true" />
             Review exceptions
-            {o && o.pendingCandidates > 0 ? (
+            {o && o.pendingCandidates != null && o.pendingCandidates > 0 ? (
               <Badge variant="destructive" className="ml-auto tabular-nums">
                 {o.pendingCandidates}
               </Badge>
@@ -208,20 +214,38 @@ export function OfferDiscovery() {
             <Stat label="Restaurants monitored" value={String(o.metrics?.restaurantsMonitored ?? o.sources.scannable)} href="/admin/national/sources" />
             <Stat
               label="Live national offers"
-              value={o.metrics ? `${o.metrics.liveOffers} (${o.metrics.liveAutomatedOffers} automatic)` : "-"}
+              value={
+                o.metrics?.liveOffers == null
+                  ? UNAVAILABLE
+                  : o.metrics.liveAutomatedOffers == null
+                    ? String(o.metrics.liveOffers)
+                    : `${o.metrics.liveOffers} (${o.metrics.liveAutomatedOffers} automatic)`
+              }
               href="/admin/national/brands"
             />
-            <Stat label="Require attention" value={String(o.metrics?.requiringAttention ?? o.pendingCandidates)} href="/admin/national/approvals" />
+            <Stat label="Require attention" value={figure(o.metrics?.requiringAttention ?? o.pendingCandidates)} href="/admin/national/approvals" />
             <Stat
               label="Last successful scan"
-              value={o.metrics?.lastSuccessfulScanAt ? when(o.metrics.lastSuccessfulScanAt) : "Never"}
+              value={
+                isUnavailable(o, "lastSuccessfulScanAt")
+                  ? UNAVAILABLE
+                  : o.metrics?.lastSuccessfulScanAt
+                    ? when(o.metrics.lastSuccessfulScanAt)
+                    : "Never"
+              }
               href="/admin/national/scans"
             />
-            <Stat label="Offers discovered" value={String(o.metrics?.offersDiscovered ?? 0)} />
-            <Stat label="Published automatically" value={String(o.metrics?.offersPublished ?? 0)} />
-            <Stat label="Updated automatically" value={String(o.metrics?.offersUpdated ?? 0)} />
-            <Stat label="Spent this month" value={pounds(o.spend.spentPence)} />
+            <Stat label="Offers discovered" value={figure(o.metrics?.offersDiscovered)} />
+            <Stat label="Published automatically" value={figure(o.metrics?.offersPublished)} />
+            <Stat label="Updated automatically" value={figure(o.metrics?.offersUpdated)} />
+            <Stat label="Spent this month" value={o.spend ? pounds(o.spend.spentPence) : UNAVAILABLE} />
           </div>
+          {o.unavailable && o.unavailable.length > 0 ? (
+            <p className="text-sm text-muted-foreground" role="status">
+              Some figures could not be loaded and show as {UNAVAILABLE}. Scanning is not affected. Reference:{" "}
+              <span className="font-mono">{o.unavailable.map((u) => u.reference).join(", ")}</span>
+            </p>
+          ) : null}
         </section>
         <div className="grid gap-4 lg:grid-cols-4">
           <Card>
@@ -234,7 +258,7 @@ export function OfferDiscovery() {
                 <ReadinessItem ok={o.readiness.firecrawlConfigured} label="Firecrawl key set" />
                 <ReadinessItem ok={o.readiness.openaiConfigured} label="OpenAI key set" />
               </ul>
-              {o.spend.heldPence > 0 ? (
+              {o.spend && o.spend.heldPence > 0 ? (
                 <p className="mt-3 text-sm text-muted-foreground">{pounds(o.spend.heldPence)} reserved for unconfirmed charges</p>
               ) : null}
             </CardContent>

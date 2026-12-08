@@ -9,7 +9,7 @@ import {
   writeAudit,
   type AutomationDeps,
 } from "./handlers"
-import type { DbErrorLike } from "./db-diagnostics"
+import { buildDbDiagnostic, logDbDiagnostic, type DbErrorLike } from "./db-diagnostics"
 import { runManualScan, type ManualScanResult } from "./discovery"
 import { automationMasterSwitchOn } from "./jobs"
 import { providerConfig } from "./provider-config"
@@ -41,12 +41,15 @@ export async function handleDiscoveryOverview(req: NextRequest, deps: Automation
       .select("id", { count: "exact", head: true })
       .eq("publication_status", "published")
       .lte("starts_at", nowIso)
-  const auditCount = (actions: string[]) =>
+  // Applied automation candidates, counted from columns the installed automation migration created.
+  // The audit log's timestamp and id columns are not part of the verified schema, so it is never queried here.
+  const appliedCount = (kind: "new" | "changed") =>
     db
-      .from("national_admin_audit_logs")
+      .from("national_offer_candidates")
       .select("id", { count: "exact", head: true })
-      .in("action", actions)
-      .gte("created_at", since)
+      .eq("automation_status", "applied")
+      .eq("candidate_kind", kind)
+      .gte("automation_checked_at", since)
 
   const [
     pending,
@@ -80,8 +83,8 @@ export async function handleDiscoveryOverview(req: NextRequest, deps: Automation
     publishedStarted().eq("origin", "automation").is("ends_at", null),
     publishedStarted().eq("origin", "automation").gt("ends_at", nowIso),
     db.from("national_offer_candidates").select("id", { count: "exact", head: true }).gte("created_at", since),
-    auditCount(["automation.offer_published", "automation.offer_republished"]),
-    auditCount(["automation.offer_updated"]),
+    appliedCount("new"),
+    appliedCount("changed"),
     db
       .from("national_scan_runs")
       .select("finished_at")
@@ -91,22 +94,60 @@ export async function handleDiscoveryOverview(req: NextRequest, deps: Automation
       .limit(1)
       .maybeSingle(),
   ])
-  const checks = [
-    [pending, "national_offer_candidates"],
+  // Sources and the latest run drive the scan controls, so they stay critical. Every other figure is
+  // reporting only: a failure marks that figure unavailable (never zero) and the rest of the page still loads.
+  for (const [res, table] of [
     [sources, "national_offer_sources"],
     [lastRun, "national_scan_runs"],
-    [usage, "national_api_usage"],
-    [liveOpen, "national_offers"],
-    [liveDated, "national_offers"],
-    [liveAutomatedOpen, "national_offers"],
-    [liveAutomatedDated, "national_offers"],
-    [discovered, "national_offer_candidates"],
-    [published, "national_admin_audit_logs"],
-    [updated, "national_admin_audit_logs"],
-    [lastSuccess, "national_scan_runs"],
-  ] as const
-  for (const [res, table] of checks) {
-    if (res.error) return dbFailure(req, table, res.error, { unexpectedMessage: "Failed to load overview" })
+  ] as const) {
+    if (res.error) {
+      return dbFailure(req, table, res.error, { unexpectedMessage: "Failed to load overview", httpStatus: res.status })
+    }
+  }
+
+  const route = `${req.method} ${req.nextUrl.pathname}`
+  const unavailable: { metric: string; reference: string }[] = []
+  type CountResult = { count: number | null; error: DbErrorLike; status?: number }
+  const countOf = (metric: string, table: string, ...results: CountResult[]): number | null => {
+    const failed = results.find((r) => r.error)
+    if (failed) {
+      const diagnostic = buildDbDiagnostic({ error: failed.error, table, route, httpStatus: failed.status })
+      logDbDiagnostic(diagnostic)
+      unavailable.push({ metric, reference: diagnostic.reference })
+      return null
+    }
+    return results.reduce((sum, r) => sum + (r.count ?? 0), 0)
+  }
+
+  const pendingCount = countOf("requiringAttention", "national_offer_candidates", pending)
+  const liveOffers = countOf("liveOffers", "national_offers", liveOpen, liveDated)
+  const liveAutomatedOffers = countOf("liveAutomatedOffers", "national_offers", liveAutomatedOpen, liveAutomatedDated)
+  const offersDiscovered = countOf("offersDiscovered", "national_offer_candidates", discovered)
+  const offersPublished = countOf("offersPublished", "national_offer_candidates", published)
+  const offersUpdated = countOf("offersUpdated", "national_offer_candidates", updated)
+
+  let lastSuccessfulScanAt: string | null = null
+  if (lastSuccess.error) {
+    const diagnostic = buildDbDiagnostic({ error: lastSuccess.error, table: "national_scan_runs", route, httpStatus: lastSuccess.status })
+    logDbDiagnostic(diagnostic)
+    unavailable.push({ metric: "lastSuccessfulScanAt", reference: diagnostic.reference })
+  } else {
+    lastSuccessfulScanAt = (lastSuccess.data as { finished_at: string | null } | null)?.finished_at ?? null
+  }
+
+  let spend: { spentPence: number; heldPence: number } | null = null
+  if (usage.error) {
+    const diagnostic = buildDbDiagnostic({ error: usage.error, table: "national_api_usage", route, httpStatus: usage.status })
+    logDbDiagnostic(diagnostic)
+    unavailable.push({ metric: "spend", reference: diagnostic.reference })
+  } else {
+    let spentPence = 0
+    let heldPence = 0
+    for (const row of (usage.data ?? []) as { status: string; estimated_cost_pence: number; actual_cost_pence: number | null }[]) {
+      if (row.status === "committed") spentPence += row.actual_cost_pence ?? 0
+      else if (row.status !== "released") heldPence += row.estimated_cost_pence ?? 0
+    }
+    spend = { spentPence, heldPence }
   }
 
   const sourceRows = (sources.data ?? []) as {
@@ -116,34 +157,29 @@ export async function handleDiscoveryOverview(req: NextRequest, deps: Automation
     consecutive_failures: number
   }[]
   const monitored = sourceRows.filter((s) => s.status === "active" && s.verified_at)
-  let spentPence = 0
-  let heldPence = 0
-  for (const row of (usage.data ?? []) as { status: string; estimated_cost_pence: number; actual_cost_pence: number | null }[]) {
-    if (row.status === "committed") spentPence += row.actual_cost_pence ?? 0
-    else if (row.status !== "released") heldPence += row.estimated_cost_pence ?? 0
-  }
   return json({
     success: true,
     overview: {
-      pendingCandidates: pending.count ?? 0,
+      pendingCandidates: pendingCount,
       metrics: {
         windowDays: METRIC_WINDOW_DAYS,
         restaurantsMonitored: new Set(monitored.map((s) => s.brand_id)).size,
-        liveOffers: (liveOpen.count ?? 0) + (liveDated.count ?? 0),
-        liveAutomatedOffers: (liveAutomatedOpen.count ?? 0) + (liveAutomatedDated.count ?? 0),
-        offersDiscovered: discovered.count ?? 0,
-        offersPublished: published.count ?? 0,
-        offersUpdated: updated.count ?? 0,
-        requiringAttention: pending.count ?? 0,
-        lastSuccessfulScanAt: (lastSuccess.data as { finished_at: string | null } | null)?.finished_at ?? null,
+        liveOffers,
+        liveAutomatedOffers,
+        offersDiscovered,
+        offersPublished,
+        offersUpdated,
+        requiringAttention: pendingCount,
+        lastSuccessfulScanAt,
       },
+      unavailable,
       sources: {
         total: sourceRows.length,
         scannable: monitored.length,
         failing: sourceRows.filter((s) => s.consecutive_failures > 0).length,
       },
       lastRun: lastRun.data ?? null,
-      spend: { spentPence, heldPence },
+      spend,
       readiness: {
         masterSwitch: automationMasterSwitchOn(),
         firecrawlConfigured: Boolean(config.firecrawlApiKey),

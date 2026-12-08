@@ -59,9 +59,9 @@ export function dbFailure(
   req: NextRequest,
   table: string,
   error: DbErrorLike,
-  options: { kind?: DbFailureKind; unexpectedMessage?: string } = {},
+  options: { kind?: DbFailureKind; unexpectedMessage?: string; httpStatus?: number | null } = {},
 ) {
-  const diagnostic = buildDbDiagnostic({ error, kind: options.kind, table, route: routeOf(req) })
+  const diagnostic = buildDbDiagnostic({ error, kind: options.kind, table, route: routeOf(req), httpStatus: options.httpStatus })
   logDbDiagnostic(diagnostic)
   const message =
     diagnostic.kind === "unexpected" && options.unexpectedMessage ? options.unexpectedMessage : KIND_MESSAGE[diagnostic.kind]
