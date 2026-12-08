@@ -19,8 +19,9 @@ const CANDIDATE_COLUMNS =
   "id, brand_id, source_id, source_scan_id, offer_key, content_hash, candidate_kind, matched_offer_id, extracted, evidence, review_status, reviewed_by, reviewed_at, review_note, resulting_offer_id, created_at"
 const REVIEW_STATUSES = ["pending", "approved", "rejected", "superseded"] as const
 
-function monthStartIso(now: Date) {
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString()
+/** `national_api_usage.usage_month` is a UTC date pinned to the first of the month, e.g. 2026-12-01. */
+export function usageMonthKey(now: Date) {
+  return `${now.toISOString().slice(0, 7)}-01`
 }
 
 // ---------------------------------------------------------------------------------------------- overview
@@ -44,7 +45,8 @@ export async function handleDiscoveryOverview(req: NextRequest, deps: Automation
     db
       .from("national_api_usage")
       .select("provider, status, estimated_cost_pence, actual_cost_pence")
-      .gte("created_at", monthStartIso(now)),
+      .eq("usage_month", usageMonthKey(now))
+      .limit(10000),
   ])
   const checks = [
     [pending, "national_offer_candidates"],
