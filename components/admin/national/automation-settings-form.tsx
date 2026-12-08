@@ -122,8 +122,8 @@ function SettingsEditor({ data, onSaved }: { data: SettingsResponse; onSaved: ()
         <CardHeader>
           <CardTitle>Automation controls</CardTitle>
           <CardDescription>
-            Each control is independent and off by default. The scan engine is not installed yet, so turning a control on has no effect
-            until a later phase.
+            Each control is independent and off by default. Automatic publication only applies to offers found on verified
+            sources, and offers added manually are never changed.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col divide-y divide-border">

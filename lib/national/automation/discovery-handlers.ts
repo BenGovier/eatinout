@@ -16,7 +16,7 @@ import { providerConfig } from "./provider-config"
 
 const UUID = z.string().uuid()
 const CANDIDATE_COLUMNS =
-  "id, brand_id, source_id, source_scan_id, offer_key, content_hash, candidate_kind, matched_offer_id, extracted, evidence, review_status, reviewed_by, reviewed_at, review_note, resulting_offer_id, created_at"
+  "id, brand_id, source_id, source_scan_id, offer_key, content_hash, candidate_kind, matched_offer_id, extracted, evidence, review_status, reviewed_by, reviewed_at, review_note, resulting_offer_id, created_at, automation_status, automation_reasons, automation_checked_at"
 const REVIEW_STATUSES = ["pending", "approved", "rejected", "superseded"] as const
 
 /** `national_api_usage.usage_month` is a UTC date pinned to the first of the month, e.g. 2026-12-01. */

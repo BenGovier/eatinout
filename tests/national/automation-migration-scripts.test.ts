@@ -17,7 +17,7 @@ describe("national offer automation migration scripts", () => {
     const { pg } = await createDatabase("")
 
     const runVerify = async () => {
-      const results = (await pg.exec(verify)) as { rows: CheckRow[] }[]
+      const results = (await pg.exec(verify)) as unknown as { rows: CheckRow[] }[]
       return results.flatMap((result) => result.rows)
     }
 

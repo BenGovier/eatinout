@@ -15,6 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { PageHeader } from "@/components/admin/patterns/page-header"
 import type { DbDiagnostic } from "@/lib/national/automation/db-diagnostics"
+import { describeAutomationReason } from "@/lib/national/automation/automation-reasons"
 import { DbDiagnosticDetails, readDiagnostic } from "@/components/admin/national/db-diagnostic-details"
 
 type Extracted = Record<string, unknown>
@@ -29,6 +30,9 @@ type Candidate = {
   evidence: Record<string, unknown>
   review_status: string
   created_at: string
+  automation_status?: "exception" | "applied" | null
+  automation_reasons?: unknown
+  automation_checked_at?: string | null
   brand: { id: string; name: string; slug: string } | null
   source: { id: string; url: string; label: string | null } | null
 }
@@ -92,6 +96,36 @@ function text(value: unknown): string {
 function toDateInput(value: unknown): string {
   if (typeof value !== "string" || Number.isNaN(Date.parse(value))) return ""
   return new Date(value).toISOString().slice(0, 10)
+}
+
+function automationReasonCodes(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((code): code is string => typeof code === "string") : []
+}
+
+function AutomationExceptionNotice({ candidate }: { candidate: Candidate }) {
+  const reasons = automationReasonCodes(candidate.automation_reasons)
+  if (candidate.automation_status !== "exception" || reasons.length === 0) return null
+  return (
+    <section
+      aria-labelledby="automation-exception-heading"
+      className="flex flex-col gap-2 rounded-md border border-border bg-muted p-3"
+    >
+      <h3 id="automation-exception-heading" className="flex items-center gap-2 text-sm font-medium text-foreground">
+        <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+        Not published automatically
+      </h3>
+      <ul className="flex flex-col gap-1 text-sm leading-relaxed text-foreground">
+        {reasons.map((code) => (
+          <li key={code}>{describeAutomationReason(code)}</li>
+        ))}
+      </ul>
+      {candidate.automation_checked_at ? (
+        <p className="text-xs text-muted-foreground">
+          Checked {new Date(candidate.automation_checked_at).toLocaleString("en-GB")}
+        </p>
+      ) : null}
+    </section>
+  )
 }
 
 function evidenceText(value: unknown): string | null {
@@ -363,6 +397,8 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
           Approving saves a draft offer only. Nothing is published until it passes the normal publication checks.
         </DialogDescription>
       </DialogHeader>
+
+      <AutomationExceptionNotice candidate={candidate} />
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <Badge variant={candidate.candidate_kind === "new" ? "default" : "secondary"}>{KIND_LABEL[candidate.candidate_kind]}</Badge>
