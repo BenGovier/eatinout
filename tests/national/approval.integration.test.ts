@@ -350,7 +350,7 @@ describe("candidate approval", () => {
 
   it("refuses publication when readiness requirements are missing, keeping the draft", async () => {
     const c = await newCandidate()
-    const approved = await approve(c, { offer: { offer_image_url: null, terms: null } })
+    const approved = await approve(c, { offer: { offer_image_url: null as unknown as string, terms: null as unknown as string } })
     expect(approved.body.result).toBe("approved")
     const published = await publish("b1", approved.body.offer_id!)
     expect(published.status).toBe(422)
