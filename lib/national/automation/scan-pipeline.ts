@@ -117,6 +117,8 @@ export type SourceScanSummary = {
    * extracted, so those are never treated as a withdrawal.
    */
   check?: LifecycleCheck
+  /** Offers paused as withdrawn by this source's lifecycle check. */
+  withdrawn?: number
 }
 
 /**
@@ -277,7 +279,17 @@ export function reconcileOfferKeys(candidates: VerifiedCandidate[], known: Brand
  */
 export async function scanSource(
   deps: PipelineDeps,
-  input: { runId: string; leaseOwner: string; source: ScanSource; reprocess?: ReprocessTarget },
+  input: {
+    runId: string
+    leaseOwner: string
+    source: ScanSource
+    reprocess?: ReprocessTarget
+    /**
+     * Records a complete fresh extraction for lifecycle monitoring. Called before the scan record, because the
+     * scan record releases the source lease that the lifecycle check requires. Returns offers paused as withdrawn.
+     */
+    onCheck?: (check: LifecycleCheck) => Promise<number>
+  },
 ): Promise<SourceScanSummary> {
   const { store, config } = deps
   const { runId, leaseOwner, source } = input
@@ -291,6 +303,17 @@ export async function scanSource(
     reprocessMatch?: RecordExtractionInput["candidates"][number] | null,
     check?: LifecycleCheck,
   ): Promise<SourceScanSummary> => {
+    let withdrawn = 0
+    if (input.onCheck && check?.mode === "extracted" && check.complete) {
+      try {
+        withdrawn = await input.onCheck(check)
+      } catch (error) {
+        console.error("[national-automation] lifecycle_check_failed", {
+          source_id: source.id,
+          message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
+        })
+      }
+    }
     const res = await store.recordExtraction({
       runId,
       leaseOwner,
@@ -313,6 +336,7 @@ export async function scanSource(
       sourceScanId: res.sourceScanId,
       ...(input.reprocess ? { reprocessMatch: reprocessMatch ?? null } : {}),
       ...(check ? { check } : {}),
+      ...(withdrawn ? { withdrawn } : {}),
     }
   }
   const fail = (errorCode: string, httpStatus: number | null = null, errorMessage: string | null = null) =>

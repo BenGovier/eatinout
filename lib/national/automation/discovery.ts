@@ -183,6 +183,7 @@ type RunSettings = {
   max_output_tokens_per_extraction: number
   auto_publication_enabled: boolean
   auto_expiry_enabled: boolean
+  scheduled_scanning_enabled: boolean
 }
 
 function addSummary(total: AutoPublishSummary, part: AutoPublishSummary) {
@@ -223,8 +224,9 @@ async function autoPublishSource(
 }
 
 /**
- * Records one successful source check for lifecycle monitoring. Failed scrapes and changed pages that could not be
- * extracted carry no check, so they are never recorded and never count toward a withdrawal.
+ * Records one complete fresh extraction for lifecycle monitoring, while the run and source leases are still held.
+ * Failed scrapes, failed or incomplete extractions and unchanged pages are never recorded and never count toward a
+ * withdrawal. The database ignores a second check of the same source in the same run.
  */
 async function recordLifecycleCheck(
   db: SupabaseClient,
@@ -341,7 +343,9 @@ async function runScan(
     const [settings, sources] = await Promise.all([
       db
         .from("national_automation_settings")
-        .select("max_input_tokens_per_extraction, max_output_tokens_per_extraction, auto_publication_enabled, auto_expiry_enabled")
+        .select(
+          "max_input_tokens_per_extraction, max_output_tokens_per_extraction, auto_publication_enabled, auto_expiry_enabled, scheduled_scanning_enabled",
+        )
         .eq("id", SETTINGS_ID)
         .maybeSingle<RunSettings>(),
       db.from("national_offer_sources").select(SOURCE_SCAN_COLUMNS).in("id", sourceIds),
@@ -365,6 +369,21 @@ async function runScan(
       ? (overrides.autoPublish ?? supabaseAutoPublishDeps(db, { fetch, resolve: deps.resolve }))
       : null
     const lifecycleMonitoring = settings.data.auto_expiry_enabled
+    // Missing dates stop blocking publication only while monitoring is both on and scheduled.
+    const lifecycleOperational = lifecycleMonitoring && settings.data.scheduled_scanning_enabled
+    // An unchanged fingerprint is not a verification, so sources with live automation offers are always
+    // extracted afresh while monitoring is on. That gives every live offer a genuine check each scan.
+    const monitoredSourceIds = new Set<string>()
+    if (lifecycleMonitoring && !options.reprocess) {
+      const { data, error } = await db
+        .from("national_offers")
+        .select("source_id")
+        .in("source_id", sourceIds)
+        .eq("origin", "automation")
+        .eq("publication_status", "published")
+      if (error) throw new Error(`live offers unavailable: ${error.message}`)
+      for (const row of (data ?? []) as { source_id: string | null }[]) if (row.source_id) monitoredSourceIds.add(row.source_id)
+    }
     const automation = emptySummary()
     const summaries: SourceScanSummary[] = []
     let stoppedForTime = false
@@ -375,9 +394,16 @@ async function runScan(
         stoppedForTime = true
         break
       }
-      const target = options.refresh || options.reprocess ? { ...source, last_extracted_content_hash: null } : source
-      const summary = await scanSource(deps, { runId, leaseOwner, source: target, reprocess: options.reprocess })
+      const forceFresh = options.refresh || options.reprocess || monitoredSourceIds.has(source.id)
+      const target = forceFresh ? { ...source, last_extracted_content_hash: null } : source
+      // Reprocessing re-reads for one candidate only and is not a lifecycle check.
+      const onCheck =
+        lifecycleMonitoring && !options.reprocess
+          ? (check: LifecycleCheck) => recordLifecycleCheck(db, { runId, leaseOwner, sourceId: source.id, check })
+          : undefined
+      const summary = await scanSource(deps, { runId, leaseOwner, source: target, reprocess: options.reprocess, onCheck })
       summaries.push(summary)
+      withdrawn += summary.withdrawn ?? 0
       if (summary.outcome === "lease_lost") {
         finalError = "lease_lost"
         return { status: "lease_lost", runId, sources: summaries, automation }
@@ -386,23 +412,17 @@ async function runScan(
         try {
           addSummary(
             automation,
-            await autoPublishSource(db, autoDeps, { runId, leaseOwner, source, now: now(), lifecycleMonitoring }),
+            await autoPublishSource(db, autoDeps, {
+              runId,
+              leaseOwner,
+              source,
+              now: now(),
+              lifecycleMonitoring: lifecycleOperational,
+            }),
           )
         } catch (error) {
           automation.failed += 1
           console.error("[national-automation] auto_publish_source_failed", {
-            source_id: source.id,
-            message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
-          })
-        }
-      }
-      // Recorded after publication so an offer published in this scan is verified by the same check.
-      // Reprocessing re-reads for one candidate only and is not a lifecycle check.
-      if (lifecycleMonitoring && !options.reprocess && summary.outcome === "recorded" && summary.check) {
-        try {
-          withdrawn += await recordLifecycleCheck(db, { runId, leaseOwner, sourceId: source.id, check: summary.check })
-        } catch (error) {
-          console.error("[national-automation] lifecycle_check_failed", {
             source_id: source.id,
             message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
           })

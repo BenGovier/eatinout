@@ -69,7 +69,7 @@ async function setup(logoUrl: string | null) {
   harness.db = db
   await pg.exec(`
     update national_automation_settings set manual_scanning_enabled = true, ai_extraction_enabled = true,
-      auto_publication_enabled = true;
+      auto_expiry_enabled = true, scheduled_scanning_enabled = true, auto_publication_enabled = true;
     insert into national_offer_sources (id, brand_id, url, allowed_host, source_type, status, permission_verified,
       terms_verified, verified_at, verified_by, created_by, updated_by, scan_frequency_hours) values
       ('${SOURCE}', 'bella', 'https://bellaforno.example/offers', 'bellaforno.example', 'official_page', 'active',
@@ -240,11 +240,12 @@ describe("national automatic publication protections", () => {
       (await pg.query<{ publication_status: string }>(`select publication_status from national_offers where id = $1`, [id]))
         .rows[0].publication_status
 
-    await pg.query(`update national_automation_settings set auto_expiry_enabled = false`)
+    // Automatic publication cannot stay on without lifecycle monitoring.
+    await pg.query(`update national_automation_settings set auto_publication_enabled = false, auto_expiry_enabled = false`)
     await pg.query(`select * from national_automation_expire_offers(50)`)
     expect(await status(offerId)).toBe("published")
 
-    await pg.query(`update national_automation_settings set auto_expiry_enabled = true`)
+    await pg.query(`update national_automation_settings set auto_expiry_enabled = true, auto_publication_enabled = true`)
     await pg.query(`select * from national_automation_expire_offers(50)`)
     expect(await status(offerId)).toBe("paused")
     expect(await status("bella-manual")).toBe("published")

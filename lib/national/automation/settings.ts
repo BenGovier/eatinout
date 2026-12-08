@@ -88,9 +88,13 @@ export function validateSettingsUpdate(body: unknown): SettingsValidation {
     errors.daily_firecrawl_credit_limit = "Daily credits cannot exceed monthly credits"
   }
 
-  // Offers without dates are only safe to publish automatically while lifecycle monitoring can pause them.
-  if (values.auto_publication_enabled === true && values.auto_expiry_enabled === false) {
-    errors.auto_publication_enabled = "Turn on lifecycle monitoring before automatic publication"
+  // Offers without dates are only safe to publish automatically while scheduled lifecycle monitoring can pause
+  // them. Mirrors national_automation_settings_lifecycle_publication_check.
+  if (
+    values.auto_publication_enabled === true &&
+    (values.auto_expiry_enabled === false || values.scheduled_scanning_enabled === false)
+  ) {
+    errors.auto_publication_enabled = "Turn on lifecycle monitoring and scheduled scanning before automatic publication"
   }
 
   if (Object.keys(errors).length) return { ok: false, errors }
