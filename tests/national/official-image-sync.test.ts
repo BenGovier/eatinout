@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import {
   MAX_IMAGE_DOWNLOADS_PER_SCAN,
+  mergeOffersForMatching,
   offersFromCandidates,
   syncOfficialImages,
   type ImageSyncStore,
@@ -285,5 +286,94 @@ describe("public offers without images", () => {
     expect(distinctDealLabel("£12 Festive Lunch", "£12")).toBeNull()
     expect(distinctDealLabel("Festive Lunch", "Two courses for £12")).toBe("Two courses for £12")
     expect(distinctDealLabel("Kids Eat Free", "")).toBeNull()
+  })
+})
+
+describe("official image discovery diagnostics", () => {
+  it("matches against known promotions even when the unchanged page produced no fresh candidates", async () => {
+    const store = fakeStore()
+    const summary = await syncOfficialImages(store, { sourceId: SOURCE_ID, page, offers: [] })
+
+    expect(store.liveOffers).toHaveBeenCalledWith(SOURCE_ID)
+    expect(summary.offersConsidered).toBe(2)
+    expect(summary.matched).toBe(2)
+    expect(summary.observationsSaved).toBe(2)
+    expect(summary.downloaded).toBe(2)
+    expect(summary.stopReason).toBeNull()
+  })
+
+  it("merges fresh candidates with published offers and pending candidates without duplicating a promotion", () => {
+    const merged = mergeOffersForMatching(
+      [{ offerKey: "festive", title: "£12 Festive Lunch", urls: [] }],
+      [
+        { offerKey: "festive", title: "£12 Festive Lunch", urls: ["https://www.pizzaexpress.com/offers/festive-lunch/terms"] },
+        { offerKey: "kids", title: "Kids Eat Free", urls: [] },
+      ],
+    )
+    expect(merged.map((o) => o.offerKey)).toEqual(["festive", "kids"])
+    expect(merged[0].urls).toEqual(["https://www.pizzaexpress.com/offers/festive-lunch/terms"])
+  })
+
+  it("reports images on an unapproved CDN host without downloading or observing them", async () => {
+    const store = fakeStore({ imageHosts: [] })
+    const summary = await syncOfficialImages(store, { sourceId: SOURCE_ID, page, offers: OFFERS })
+
+    expect(summary.found).toBe(2)
+    expect(summary.filtered).toBe(2)
+    expect(summary.unrecognisedHosts).toEqual(["images.ctfassets.net"])
+    expect(summary.discovered).toBe(0)
+    expect(summary.stopReason).toBe("all_images_filtered")
+    expect(store.observe).not.toHaveBeenCalled()
+    expect(store.fetchAndStore).not.toHaveBeenCalled()
+  })
+
+  it("reads artwork from the raw page HTML when main-content HTML omits it", async () => {
+    const store = fakeStore()
+    const summary = await syncOfficialImages(store, {
+      sourceId: SOURCE_ID,
+      page: { html: "<main><p>Offers</p></main>", rawHtml: PAGE_HTML, ogImage: null, pageUrl: PAGE_URL },
+      offers: OFFERS,
+    })
+    expect(summary.matched).toBe(2)
+  })
+
+  it("names the reason discovery stopped", async () => {
+    const noHtml = await syncOfficialImages(fakeStore(), {
+      sourceId: SOURCE_ID,
+      page: { html: null, rawHtml: null, ogImage: null, pageUrl: PAGE_URL },
+      offers: OFFERS,
+    })
+    expect(noHtml.stopReason).toBe("no_page_html")
+
+    const noImages = await syncOfficialImages(fakeStore(), {
+      sourceId: SOURCE_ID,
+      page: { html: "<p>No artwork</p>", ogImage: null, pageUrl: PAGE_URL },
+      offers: OFFERS,
+    })
+    expect(noImages.stopReason).toBe("no_images_found")
+
+    const noOffers = await syncOfficialImages(fakeStore({ liveOffers: [] }), { sourceId: SOURCE_ID, page, offers: null })
+    expect(noOffers.stopReason).toBe("no_offers")
+
+    const noMatches = await syncOfficialImages(fakeStore({ liveOffers: [] }), {
+      sourceId: SOURCE_ID,
+      page,
+      offers: [{ offerKey: "other", title: "Bottomless Brunch Weekend", urls: [] }],
+    })
+    expect(noMatches.matched).toBe(0)
+    expect(noMatches.stopReason).toBe("no_matches")
+  })
+
+  it("contains store failures and reports them instead of throwing", async () => {
+    const store = fakeStore()
+    store.liveOffers = vi.fn(async () => {
+      throw new Error("database unavailable")
+    })
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {})
+    const summary = await syncOfficialImages(store, { sourceId: SOURCE_ID, page, offers: OFFERS })
+    errorLog.mockRestore()
+
+    expect(summary.stopReason).toBe("error")
+    expect(store.setOfferImage).not.toHaveBeenCalled()
   })
 })

@@ -4,9 +4,9 @@
   "private": true,
   "scripts": {
     "postinstall": "patch-package",
-    "dev": "next dev",
-    "build": "next build",
-    "start": "node server.js",
+    "dev": "node init && next dev",
+    "build": "node init && next build",
+    "start": "node init && node server.js",
     "lint": "next lint",
     "test": "vitest run && node --test \"tests/**/*.test.mjs\"",
     "test:inbox": "vitest run",

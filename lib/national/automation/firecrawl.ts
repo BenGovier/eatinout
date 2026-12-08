@@ -19,6 +19,8 @@ export type ScrapeOutcome =
       title: string | null
       /** Main-content HTML, used only for official image discovery. Optional so older fixtures stay valid. */
       html?: string | null
+      /** Full unfiltered page HTML, used only for official image discovery (never for extraction). */
+      rawHtml?: string | null
       /** The page's own og:image share image, when declared. */
       ogImage?: string | null
     }
@@ -50,7 +52,9 @@ export const firecrawlScrape: ScrapeFn = async ({ url, apiKey, signal }) => {
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         url,
-        formats: ["markdown", "html"],
+        // onlyMainContent strips nav, header and footer from markdown/html, where hero and carousel artwork often
+        // sits. rawHtml is the unfiltered page and is read only by image discovery; extraction keeps the markdown.
+        formats: ["markdown", "html", "rawHtml"],
         onlyMainContent: true,
         maxAge: 0,
         storeInCache: false,
@@ -109,6 +113,7 @@ export async function interpretFirecrawlResponse(res: Response): Promise<ScrapeO
     siteStatus: Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599 ? statusCode : null,
     title: typeof metadata.title === "string" ? metadata.title.slice(0, 300) : null,
     html: typeof data.html === "string" ? data.html : null,
+    rawHtml: typeof data.rawHtml === "string" ? data.rawHtml : null,
     ogImage: firstString(metadata.ogImage) ?? firstString(metadata["og:image"]),
   }
 }

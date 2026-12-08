@@ -416,6 +416,10 @@ async function runScan(
         onImages,
       })
       summaries.push(summary)
+      if (summary.imageSync) {
+        const { outcomes: _outcomes, ...imageSync } = summary.imageSync
+        console.info("[national-automation] official_image_sync", { run_id: runId, source_id: source.id, ...imageSync })
+      }
       withdrawn += summary.withdrawn ?? 0
       if (summary.outcome === "lease_lost") {
         finalError = "lease_lost"

@@ -169,39 +169,82 @@ const METHOD_RANK: Record<DiscoveryMethod, number> = { card: 3, hero: 2, og_imag
  */
 export function discoverPageImages(input: {
   html: string | null
+  rawHtml?: string | null
   ogImage: string | null
   pageUrl: string
   policy: ImageHostPolicy
 }): DiscoveredImage[] {
+  return discoverPageImagesWithDiagnostics(input).images
+}
+
+/** Unrecognised image hosts reported per scan. */
+export const MAX_REPORTED_HOSTS = 10
+
+export type ImageDiscoveryDiagnostics = {
+  images: DiscoveredImage[]
+  /** Distinct image URLs seen on the page (og:image included), before any filtering. */
+  found: number
+  /** Distinct image URLs dropped: navigation, icons and logos, tiny images, no promotion context, or an unapproved host. */
+  filtered: number
+  /** Hosts serving otherwise usable images that are neither the source's host nor an approved image host. */
+  unrecognisedHosts: string[]
+}
+
+/**
+ * discoverPageImages with the counts behind it. Reads both the processed HTML and, when present, the raw page HTML
+ * (Firecrawl's main-content HTML can drop banner and hero artwork). Images on unapproved hosts are reported by host
+ * only; they are never returned, so nothing from them can be observed, downloaded or published.
+ */
+export function discoverPageImagesWithDiagnostics(input: {
+  html: string | null
+  rawHtml?: string | null
+  ogImage: string | null
+  pageUrl: string
+  policy: ImageHostPolicy
+}): ImageDiscoveryDiagnostics {
   const found = new Map<string, DiscoveredImage>()
+  const seen = new Set<string>()
+  const unrecognised = new Set<string>()
   const keep = (image: DiscoveredImage) => {
     let host: string
     try {
-      host = new URL(image.url).hostname
+      host = new URL(image.url).hostname.toLowerCase()
     } catch {
       return
     }
-    if (!imageHostAllowed(host, input.policy) || isGenericAsset(image.url)) return
+    if (isGenericAsset(image.url)) return
+    if (!imageHostAllowed(host, input.policy)) {
+      if (unrecognised.size < MAX_REPORTED_HOSTS) unrecognised.add(host)
+      return
+    }
     const existing = found.get(image.url)
     if (!existing || METHOD_RANK[image.method] > METHOD_RANK[existing.method]) found.set(image.url, existing ? { ...image, order: Math.min(existing.order, image.order) } : image)
   }
 
   const og = resolveHttps(input.ogImage, input.pageUrl)
-  if (og) keep({ url: og, method: "og_image", alt: null, heading: null, links: [], order: -1 })
+  if (og) {
+    seen.add(og)
+    keep({ url: og, method: "og_image", alt: null, heading: null, links: [], order: -1 })
+  }
 
-  if (input.html) {
+  // Processed HTML first, then the raw page; document order restarts per document but ties only break by order.
+  const documents = [input.html, input.rawHtml].filter((doc): doc is string => typeof doc === "string" && doc.length > 0)
+  let offset = 0
+  for (const html of documents) {
     let root: HTMLElement
     try {
-      root = parse(input.html.slice(0, 2_000_000), { blockTextElements: { script: false, style: false, noscript: false } })
+      root = parse(html.slice(0, 2_000_000), { blockTextElements: { script: false, style: false, noscript: false } })
     } catch {
       root = parse("")
     }
-    const elements = root.querySelectorAll("img, picture source, [style*=background], [data-bg], [data-background]")
-    elements.slice(0, 400).forEach((element, order) => {
-      if (found.size >= MAX_IMAGES) return
-      if (element.tagName?.toLowerCase() === "img" && declaredTooSmall(element)) return
+    const elements = root.querySelectorAll("img, picture source, [style*=background], [data-bg], [data-background]").slice(0, 400)
+    elements.forEach((element, index) => {
+      const order = offset + index
       const url = imageUrlOf(element, input.pageUrl)
       if (!url) return
+      seen.add(url)
+      if (found.size >= MAX_IMAGES) return
+      if (element.tagName?.toLowerCase() === "img" && declaredTooSmall(element)) return
       const chain = ancestors(element)
       if (isNavigation(chain)) return
       const imageElement = element.tagName?.toLowerCase() === "source" ? chain.find((node) => node.tagName?.toLowerCase() === "picture")?.querySelector("img") : element
@@ -210,8 +253,10 @@ export function discoverPageImages(input: {
       if (context.heading) keep({ url, method: "card", alt, heading: context.heading, links: context.links, order })
       else if (context.hero) keep({ url, method: "hero", alt, heading: null, links: [], order })
     })
+    offset += elements.length
   }
-  return [...found.values()].sort((a, b) => a.order - b.order)
+  const images = [...found.values()].sort((a, b) => a.order - b.order)
+  return { images, found: seen.size, filtered: Math.max(0, seen.size - images.length), unrecognisedHosts: [...unrecognised].sort() }
 }
 
 // ---- Matching ---------------------------------------------------------------------------------------
