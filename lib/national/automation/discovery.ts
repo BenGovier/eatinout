@@ -14,6 +14,15 @@ import {
 } from "./jobs"
 import { SETTINGS_ID } from "./settings"
 import { scanSource, type PipelineDeps, type ScanSource, type ScanStore, type SourceScanSummary } from "./scan-pipeline"
+import {
+  autoPublishPending,
+  emptySummary,
+  supabaseAutoPublishDeps,
+  type AutoPublishDeps,
+  type AutoPublishSummary,
+  type AutomationBrand,
+  type AutomationSource,
+} from "./auto-publish"
 
 const LEASE_SECONDS = 300
 /** A manual run is processed inside one request, so keep it small. */
@@ -94,7 +103,62 @@ const SOURCE_SCAN_COLUMNS = "id, brand_id, url, allowed_host, verified_at, last_
 
 export type ManualScanResult =
   | { status: "disabled" | "already_running" | "not_configured" | "source_not_eligible" | "source_busy" | "nothing_due"; runId: string | null }
-  | { status: "completed" | "lease_lost"; runId: string; sources: SourceScanSummary[] }
+  | {
+      status: "completed" | "lease_lost"
+      runId: string
+      sources: SourceScanSummary[]
+      automation?: AutoPublishSummary
+      expired?: number
+      stoppedForTime?: boolean
+    }
+
+export type ScanOverrides = Partial<Omit<PipelineDeps, "store" | "limits" | "config">> & {
+  autoPublish?: AutoPublishDeps
+  now?: () => Date
+}
+
+type RunSettings = {
+  max_input_tokens_per_extraction: number
+  max_output_tokens_per_extraction: number
+  auto_publication_enabled: boolean
+  auto_expiry_enabled: boolean
+}
+
+function addSummary(total: AutoPublishSummary, part: AutoPublishSummary) {
+  for (const key of Object.keys(total) as (keyof AutoPublishSummary)[]) total[key] += part[key]
+}
+
+/**
+ * Publishes the source's pending candidates when automatic publication is on. Also retries candidates left
+ * pending by an earlier scan, so an unchanged page still completes work that failed part-way before.
+ */
+async function autoPublishSource(
+  db: SupabaseClient,
+  deps: AutoPublishDeps,
+  ctx: { runId: string; leaseOwner: string; source: ScanSource; now: Date },
+): Promise<AutoPublishSummary> {
+  const [brand, source] = await Promise.all([
+    db.from("national_brands").select("id, name, status, logo_url").eq("id", ctx.source.brand_id).maybeSingle<AutomationBrand>(),
+    db
+      .from("national_offer_sources")
+      .select("id, brand_id, allowed_host, image_reuse_authorised")
+      .eq("id", ctx.source.id)
+      .maybeSingle<AutomationSource>(),
+  ])
+  if (brand.error || source.error || !brand.data || !source.data) {
+    throw new Error(`automation context failed: ${(brand.error ?? source.error)?.message ?? "missing row"}`)
+  }
+  return autoPublishPending(deps, {
+    runId: ctx.runId,
+    leaseOwner: ctx.leaseOwner,
+    source: source.data,
+    brand: brand.data,
+    pageUrl: ctx.source.url,
+    markdown: null,
+    publish: true,
+    now: ctx.now,
+  })
+}
 
 /**
  * Runs a manual scan inside the current request: one specific source, or up to MANUAL_RUN_SOURCE_LIMIT due sources.
@@ -104,11 +168,28 @@ export async function runManualScan(
   db: SupabaseClient,
   adminId: string,
   options: { sourceId?: string } = {},
-  overrides: Partial<Omit<PipelineDeps, "store" | "limits" | "config">> = {},
+  overrides: ScanOverrides = {},
+): Promise<ManualScanResult> {
+  return runScan(db, { trigger: "manual", requestedBy: adminId, sourceId: options.sourceId, limit: MANUAL_RUN_SOURCE_LIMIT }, overrides)
+}
+
+/** Scheduled runs process up to the configured source limit, stopping before the function time limit. */
+export async function runScheduledScan(
+  db: SupabaseClient,
+  options: { limit: number; deadline: number },
+  overrides: ScanOverrides = {},
+): Promise<ManualScanResult> {
+  return runScan(db, { trigger: "scheduled", requestedBy: null, limit: options.limit, deadline: options.deadline }, overrides)
+}
+
+async function runScan(
+  db: SupabaseClient,
+  options: { trigger: "manual" | "scheduled"; requestedBy: string | null; sourceId?: string; limit: number; deadline?: number },
+  overrides: ScanOverrides,
 ): Promise<ManualScanResult> {
   if (!automationMasterSwitchOn()) return { status: "disabled", runId: null }
-  const leaseOwner = `manual:${randomUUID()}`
-  const started = await startScanRun(db, "manual", adminId, leaseOwner)
+  const leaseOwner = `${options.trigger}:${randomUUID()}`
+  const started = await startScanRun(db, options.trigger, options.requestedBy, leaseOwner)
   if (started.result !== "started" || !started.runId) {
     return { status: started.result === "already_running" ? "already_running" : started.result === "not_configured" ? "not_configured" : "disabled", runId: null }
   }
@@ -136,7 +217,7 @@ export async function runManualScan(
       }
       sourceIds = [options.sourceId]
     } else {
-      sourceIds = await leaseDueSources(db, runId, leaseOwner, MANUAL_RUN_SOURCE_LIMIT)
+      sourceIds = await leaseDueSources(db, runId, leaseOwner, options.limit)
       if (sourceIds.length === 0) {
         finalStatus = "completed"
         finalError = null
@@ -147,9 +228,9 @@ export async function runManualScan(
     const [settings, sources] = await Promise.all([
       db
         .from("national_automation_settings")
-        .select("max_input_tokens_per_extraction, max_output_tokens_per_extraction")
+        .select("max_input_tokens_per_extraction, max_output_tokens_per_extraction, auto_publication_enabled, auto_expiry_enabled")
         .eq("id", SETTINGS_ID)
-        .maybeSingle<{ max_input_tokens_per_extraction: number; max_output_tokens_per_extraction: number }>(),
+        .maybeSingle<RunSettings>(),
       db.from("national_offer_sources").select(SOURCE_SCAN_COLUMNS).in("id", sourceIds),
     ])
     if (settings.error || !settings.data) throw new Error("settings unavailable")
@@ -166,18 +247,48 @@ export async function runManualScan(
         maxOutputTokensPerExtraction: settings.data.max_output_tokens_per_extraction,
       },
     }
+    const now = overrides.now ?? (() => new Date())
+    const autoDeps = settings.data.auto_publication_enabled
+      ? (overrides.autoPublish ?? supabaseAutoPublishDeps(db, { fetch, resolve: deps.resolve }))
+      : null
+    const automation = emptySummary()
     const summaries: SourceScanSummary[] = []
+    let stoppedForTime = false
     for (const source of (sources.data ?? []) as ScanSource[]) {
+      // Sources not reached keep their due time; their leases lapse and the next run picks them up.
+      if (options.deadline && Date.now() > options.deadline) {
+        stoppedForTime = true
+        break
+      }
       const summary = await scanSource(deps, { runId, leaseOwner, source })
       summaries.push(summary)
       if (summary.outcome === "lease_lost") {
         finalError = "lease_lost"
-        return { status: "lease_lost", runId, sources: summaries }
+        return { status: "lease_lost", runId, sources: summaries, automation }
+      }
+      if (autoDeps && summary.outcome === "recorded" && summary.scanStatus !== "failed") {
+        try {
+          addSummary(automation, await autoPublishSource(db, autoDeps, { runId, leaseOwner, source, now: now() }))
+        } catch (error) {
+          automation.failed += 1
+          console.error("[national-automation] auto_publish_source_failed", {
+            source_id: source.id,
+            message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
+          })
+        }
       }
     }
+
+    let expired = 0
+    if (settings.data.auto_expiry_enabled) {
+      const { data, error } = await db.rpc("national_automation_expire_offers", { p_limit: 200 })
+      if (error) console.error("[national-automation] expiry_failed", { code: error.code, message: error.message })
+      else expired = Array.isArray(data) ? data.length : 0
+    }
+
     finalStatus = "completed"
-    finalError = summaries.some((s) => s.scanStatus === "failed") ? "some_sources_failed" : null
-    return { status: "completed", runId, sources: summaries }
+    finalError = summaries.some((s) => s.scanStatus === "failed") ? "some_sources_failed" : stoppedForTime ? "stopped_for_time" : null
+    return { status: "completed", runId, sources: summaries, automation, expired, stoppedForTime }
   } finally {
     const { error } = await db.rpc("national_finish_scan_run", {
       p_run_id: runId,
