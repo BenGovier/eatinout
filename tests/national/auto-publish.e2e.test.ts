@@ -48,7 +48,7 @@ vi.mock("@/lib/national/automation/openai", async (orig) => ({
 vi.mock("@/lib/national/automation/target-safety", async (orig) => ({ ...(await orig<object>()), defaultResolver: async () => ["93.184.216.34"] }))
 
 import { runManualScan } from "@/lib/national/automation/discovery"
-import { supabaseAutoPublishDeps } from "@/lib/national/automation/auto-publish"
+import { prepareOfferImage, supabaseAutoPublishDeps } from "@/lib/national/automation/auto-publish"
 import { offerKey } from "@/lib/national/automation/extraction"
 
 const SOURCE = "44444444-4444-4444-8444-444444444444"
@@ -71,14 +71,29 @@ async function setup(logoUrl: string | null) {
     update national_automation_settings set manual_scanning_enabled = true, ai_extraction_enabled = true,
       auto_expiry_enabled = true, scheduled_scanning_enabled = true, auto_publication_enabled = true;
     insert into national_offer_sources (id, brand_id, url, allowed_host, source_type, status, permission_verified,
-      terms_verified, verified_at, verified_by, created_by, updated_by, scan_frequency_hours) values
+      terms_verified, verified_at, verified_by, created_by, updated_by, scan_frequency_hours,
+      image_reuse_authorised, image_hosts) values
       ('${SOURCE}', 'bella', 'https://bellaforno.example/offers', 'bellaforno.example', 'official_page', 'active',
-       true, true, now(), 'admin-1', 'admin-1', 'admin-1', 24);
+       true, true, now(), 'admin-1', 'admin-1', 'admin-1', 24, true, '{bellaforno.example}');
   `)
   const autoPublish = {
     ...supabaseAutoPublishDeps(db as never, { fetch, resolve: async () => ["93.184.216.34"] }),
-    prepareImage: async () => {
-      const { error } = await db.rpc("national_automation_register_image", {
+    // Mirrors the official-image sync: observe the promotion's image, register it, attach it, then let the
+    // production lookup choose it, so publication goes through the same authorisation rule as live scans.
+    prepareImage: async (input: Parameters<ReturnType<typeof supabaseAutoPublishDeps>["prepareImage"]>[0]) => {
+      const { data: observed, error: observeError } = await db.rpc("national_automation_observe_image", {
+        p_source_id: SOURCE,
+        p_offer_key: input.offerKey,
+        p_image_url: "https://bellaforno.example/images/students.jpg",
+        p_image_url_sha256: "b".repeat(64),
+        p_page_url: "https://bellaforno.example/offers",
+        p_method: "card",
+        p_basis: "card_heading",
+        p_alt_text: null,
+        p_heading: "25% off main courses for students",
+      })
+      if (observeError) throw new Error(observeError.message)
+      const { data: registered, error } = await db.rpc("national_automation_register_image", {
         p_brand_id: "bella",
         p_kind: "authorised_source",
         p_content_sha256: "a".repeat(64),
@@ -90,7 +105,15 @@ async function setup(logoUrl: string | null) {
         p_bytes: 98_000,
       })
       if (error) throw new Error(error.message)
-      return ARTWORK
+      const observation = (Array.isArray(observed) ? observed[0] : observed) as { observation_id: string }
+      const image = (Array.isArray(registered) ? registered[0] : registered) as { image_id: string }
+      const { error: attachError } = await db.rpc("national_automation_attach_observed_image", {
+        p_observation_id: observation.observation_id,
+        p_content_sha256: "a".repeat(64),
+        p_image_id: image.image_id,
+      })
+      if (attachError) throw new Error(attachError.message)
+      return prepareOfferImage(db as never, { source: input.source, offerKey: input.offerKey })
     },
   }
   const scan = () => runManualScan(db as never, "admin-1", { sourceId: SOURCE }, { autoPublish })

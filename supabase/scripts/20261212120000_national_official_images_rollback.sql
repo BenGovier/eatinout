@@ -2,24 +2,12 @@
 
 begin;
 
--- Restore retired generated artwork and where it was shown.
-insert into public.national_automation_images
-  (id, brand_id, kind, content_sha256, storage_path, public_url, width, height, bytes, created_at)
-select r.image_id, r.brand_id, 'generated_artwork', r.content_sha256, r.storage_path, r.public_url, r.width, r.height, r.bytes, r.created_at
-from public.national_retired_generated_artwork r
-where not exists (select 1 from public.national_automation_images i where i.id = r.image_id or i.public_url = r.public_url
-                  or (i.brand_id = r.brand_id and i.content_sha256 = r.content_sha256));
+-- The migration is additive: no offer image, generated artwork or candidate suggestion was changed by installing it,
+-- so nothing needs restoring. Official images shown on automation offers stay; they remain registered images.
 
-update public.national_offers o set offer_image_url = r.public_url, updated_at = now()
-from public.national_retired_generated_artwork r
-where o.id::text = any (r.cleared_offer_ids) and o.offer_image_url is null;
-
-update public.national_offer_candidates c set automation_reasons = r.automation_reasons
-from public.national_retired_artwork_candidate_reasons r
-where c.id = r.candidate_id;
-
-drop table if exists public.national_retired_artwork_candidate_reasons;
-drop table if exists public.national_retired_generated_artwork;
+-- Withdrawal trigger and authorisation rule.
+drop trigger if exists national_offer_sources_withdraw_images on public.national_offer_sources;
+drop function if exists public.national_offer_sources_withdraw_images();
 
 -- Previous functions.
 drop function if exists public.national_automation_set_offer_image(uuid, text, uuid);
@@ -379,6 +367,8 @@ begin
 end;
 $$;
 
+drop function if exists public.national_automation_official_image_allowed(uuid, text, uuid);
+drop function if exists public.national_image_url_host(text);
 drop table if exists public.national_offer_image_observations;
 alter table public.national_automation_images drop column if exists small_public_url;
 alter table public.national_offer_sources drop constraint if exists national_offer_sources_image_hosts_check;

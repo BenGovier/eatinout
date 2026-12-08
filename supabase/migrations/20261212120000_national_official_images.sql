@@ -8,13 +8,21 @@
 -- 3. national_offer_image_observations: provenance for every official image matched to a promotion (original URL,
 --    page, discovery method, heading, content hash, first/last seen). Recorded whether or not reuse is authorised;
 --    recording is not republication.
--- 4. Functions used by the scan to record observations, attach a stored copy, and refresh the image of an
---    automation offer. Manual offers and images an administrator uploaded are never replaced.
--- 5. national_automation_register_image only accepts authorised source images (generated artwork is retired).
--- 6. national_automation_apply_offer: identical except that a missing image no longer blocks publication.
--- 7. Generated artwork is retired: removed from automation offers and candidate suggestions and unregistered.
---    Everything removed is kept in national_retired_generated_artwork so the rollback can restore it and the
---    storage objects can be deleted by hand after review.
+-- 4. One authorisation rule, national_automation_official_image_allowed, used by every path that attaches or shows
+--    an official image: the source currently authorises reuse, the image belongs to the source's brand, it is the
+--    stored copy of the current (not superseded) observation for that promotion, and that observation's URL is on
+--    an approved host of the source.
+-- 5. Functions used by the scan to record observations, attach a stored copy, and refresh the image of an
+--    automation offer. Manual offers and images an administrator chose are never replaced.
+-- 6. Withdrawing reuse permission or an approved host immediately removes the affected official images from
+--    automation offers (trigger on national_offer_sources).
+-- 7. national_automation_register_image: unchanged apart from the optional mobile variant.
+-- 8. national_automation_apply_offer: identical to 20261209120000 except that a missing image no longer blocks
+--    publication and an offered or existing official image is shown only while rule 4 holds.
+--
+-- Additive only. Existing offer images, generated artwork and candidate suggestions are not changed by installing
+-- this migration. Retiring generated artwork is a separate, later migration.
+-- Every function is SECURITY INVOKER and runs with the service_role table privileges granted below.
 
 begin;
 
@@ -61,7 +69,41 @@ create index if not exists national_offer_image_observations_current_idx
   on public.national_offer_image_observations (source_id, offer_key) where superseded_at is null;
 alter table public.national_offer_image_observations enable row level security;
 
--- 4a. Record that an image was seen for a promotion. The newest observation is current; earlier ones for the same
+-- 4. Authorisation rule ----------------------------------------------------------------------------------
+create or replace function public.national_image_url_host(p_url text)
+returns text
+language sql
+immutable
+set search_path = public, pg_temp
+as $$
+  select lower(substring(p_url from '^https://([^/:?#@[:space:]]+)'))
+$$;
+
+create or replace function public.national_automation_official_image_allowed(
+  p_source_id uuid,
+  p_offer_key text,
+  p_image_id uuid
+)
+returns boolean
+language sql
+stable
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1
+    from public.national_offer_sources s
+    join public.national_automation_images i
+      on i.id = p_image_id and i.brand_id = s.brand_id and i.kind = 'authorised_source'
+    join public.national_offer_image_observations o
+      on o.source_id = s.id and o.brand_id = s.brand_id and o.offer_key = p_offer_key
+     and o.image_id = i.id and o.superseded_at is null
+    where s.id = p_source_id
+      and s.image_reuse_authorised is true
+      and public.national_image_url_host(o.image_url) = any (s.image_hosts)
+  )
+$$;
+
+-- 5a. Record that an image was seen for a promotion. The newest observation is current; earlier ones for the same
 --     promotion are superseded, so a replaced URL is a detected artwork change.
 create or replace function public.national_automation_observe_image(
   p_source_id uuid,
@@ -109,7 +151,9 @@ begin
 end;
 $$;
 
--- 4b. Attach the stored copy of an observed image. Returns whether the artwork content changed at the same URL.
+-- 5b. Attach the stored copy of an observed image. Returns whether the artwork content changed at the same URL.
+--     Only the current observation of a promotion can be attached, and only while the source authorises reuse
+--     and lists the observed URL's host.
 create or replace function public.national_automation_attach_observed_image(
   p_observation_id uuid,
   p_content_sha256 text,
@@ -126,6 +170,15 @@ begin
   if not found then
     raise exception 'unknown observation' using errcode = '22023';
   end if;
+  if v_obs.superseded_at is not null then
+    raise exception 'observation is no longer current' using errcode = '22023';
+  end if;
+  perform 1 from public.national_offer_sources s
+  where s.id = v_obs.source_id and s.brand_id = v_obs.brand_id and s.image_reuse_authorised is true
+    and public.national_image_url_host(v_obs.image_url) = any (s.image_hosts);
+  if not found then
+    raise exception 'image reuse is not authorised for this source and host' using errcode = '42501';
+  end if;
   perform 1 from public.national_automation_images i
   where i.id = p_image_id and i.brand_id = v_obs.brand_id and i.kind = 'authorised_source' and i.content_sha256 = p_content_sha256;
   if not found then
@@ -140,14 +193,15 @@ begin
 end;
 $$;
 
--- 4c. Refresh the image of an automation offer from the source it was published from.
+-- 5c. Refresh the image of an automation offer from the source it was published from.
 --   updated / unchanged          the offer now shows the image
 --   reuse_not_authorised         the source no longer permits reuse
---   image_not_authorised         the image is not an authorised image of this brand
+--   image_not_authorised         not the current, approved-host official image of this promotion and brand
 --   no_offer / offer_archived    nothing to refresh
 --   manual_offer_protected       manual offers are never changed by automation
 --   other_source                 the offer belongs to a different source
 --   custom_image_protected       the offer shows an image an administrator chose; it is never replaced
+-- Generated artwork and earlier official images registered for the brand are automation images and may be replaced.
 create or replace function public.national_automation_set_offer_image(
   p_source_id uuid,
   p_offer_key text,
@@ -162,9 +216,15 @@ declare
   v_image record;
   v_offer record;
 begin
+  -- Makes national_offers_guard_origin refuse any change to a manual offer.
+  perform set_config('national.automation_actor', 'on', true);
+
   select s.id, s.brand_id, s.image_reuse_authorised into v_source from public.national_offer_sources s where s.id = p_source_id;
   if not found or v_source.image_reuse_authorised is not true then
     return 'reuse_not_authorised';
+  end if;
+  if not public.national_automation_official_image_allowed(p_source_id, p_offer_key, p_image_id) then
+    return 'image_not_authorised';
   end if;
   select i.id, i.public_url into v_image from public.national_automation_images i
   where i.id = p_image_id and i.brand_id = v_source.brand_id and i.kind = 'authorised_source';
@@ -182,7 +242,7 @@ begin
   if v_offer.offer_image_url is not distinct from v_image.public_url then return 'unchanged'; end if;
   if v_offer.offer_image_url is not null then
     perform 1 from public.national_automation_images i
-    where i.brand_id = v_source.brand_id and i.public_url = v_offer.offer_image_url and i.kind = 'authorised_source';
+    where i.brand_id = v_source.brand_id and i.public_url = v_offer.offer_image_url;
     if not found then return 'custom_image_protected'; end if;
   end if;
 
@@ -198,7 +258,7 @@ begin
 end;
 $$;
 
--- 5. Registration accepts authorised source images only ------------------------------------------
+-- 7. Registration: unchanged except for the optional mobile variant -----------------------------------
 drop function if exists public.national_automation_register_image(text, text, text, text, text, text, integer, integer, integer);
 create or replace function public.national_automation_register_image(
   p_brand_id text,
@@ -219,9 +279,6 @@ as $$
 declare
   v_row public.national_automation_images%rowtype;
 begin
-  if p_kind is distinct from 'authorised_source' then
-    raise exception 'only authorised source images can be registered' using errcode = '22023';
-  end if;
   select * into v_row from public.national_automation_images i
   where i.brand_id = p_brand_id and i.content_sha256 = p_content_sha256;
   if found then
@@ -244,7 +301,16 @@ begin
 end;
 $$;
 
--- 6. Automatic publication: an image is optional --------------------------------------------------
+-- 8. Automatic publication: an image is optional --------------------------------------------------
+-- Same body as 20261209120000 (settings/run/source/brand lock order, lease check, candidate pending and stale-hash
+-- checks, field rules, manual and archived protection, paused-offers-require-review, unconfirmed-start
+-- preservation, destination precedence, readiness checks, audit). Only the image handling differs:
+--   * 'image_missing' is no longer a readiness reason.
+--   * An offered official image is used only while national_automation_official_image_allowed holds. Generated
+--     artwork registered for the brand is accepted as before. An image that is not allowed is dropped and publication
+--     continues without it (previously the whole offer was refused with 'image_not_approved').
+--   * An existing image an administrator chose is kept. Existing generated artwork is kept unless a valid official
+--     image replaces it. An existing official image is kept only while it is still allowed.
 create or replace function public.national_automation_apply_offer(
   p_run_id uuid,
   p_lease_owner text,
@@ -291,6 +357,8 @@ declare
   v_created boolean := false;
   v_changed text[] := array[]::text[];
   v_action text;
+  v_image_id uuid;
+  v_current_image record;
 begin
   if p_offer is null or jsonb_typeof(p_offer) <> 'object' then
     raise exception 'p_offer must be an object';
@@ -392,12 +460,18 @@ begin
     return;
   end if;
   if v_image is not null then
-    perform 1 from public.national_automation_images i where i.brand_id = v_source.brand_id and i.public_url = v_image;
-    if not found then
+    select i.id, i.kind into v_current_image from public.national_automation_images i
+    where i.brand_id = v_source.brand_id and i.public_url = v_image;
+    if found then
+      if v_current_image.kind = 'authorised_source'
+         and not public.national_automation_official_image_allowed(p_source_id, p_offer_key, v_current_image.id) then
+        v_image := null;
+      end if;
+    else
+      -- As before: an unregistered image is accepted only when another offer of this brand already shows it.
       perform 1 from public.national_offers o where o.brand_id = v_source.brand_id and o.offer_image_url = v_image;
       if not found then
-        return query select 'image_not_approved'::text, null::text, false, false, '[]'::jsonb;
-        return;
+        v_image := null;
       end if;
     end if;
   end if;
@@ -434,8 +508,19 @@ begin
   -- Existing affiliate destinations always win: automation only fills values that are missing.
   v_effective_url := case when v_dest_exists then coalesce(nullif(btrim(coalesce(v_existing_url, '')), ''), v_dest_url) else v_dest_url end;
   v_effective_code := case when v_dest_exists then coalesce(nullif(btrim(coalesce(v_existing_code, '')), ''), v_dest_code) else v_dest_code end;
-  if v_image is null and v_target.offer_image_url is not null then
-    v_image := v_target.offer_image_url;
+  if v_target.offer_image_url is not null then
+    select i.id, i.kind into v_current_image from public.national_automation_images i
+    where i.brand_id = v_source.brand_id and i.public_url = v_target.offer_image_url;
+    if not found then
+      v_image := v_target.offer_image_url;
+    elsif v_current_image.kind = 'authorised_source' then
+      if v_image is null
+         and public.national_automation_official_image_allowed(p_source_id, p_offer_key, v_current_image.id) then
+        v_image := v_target.offer_image_url;
+      end if;
+    elsif v_image is null then
+      v_image := v_target.offer_image_url;
+    end if;
   end if;
 
   -- Publication readiness (identical to the offer editor's publish checks).
@@ -559,67 +644,64 @@ begin
 end;
 $$;
 
--- 7. Retire generated artwork -------------------------------------------------------------------------
-create table if not exists public.national_retired_generated_artwork (
-  image_id uuid primary key,
-  brand_id text not null,
-  content_sha256 text not null,
-  storage_path text not null,
-  public_url text not null,
-  width integer not null,
-  height integer not null,
-  bytes integer not null,
-  created_at timestamptz not null,
-  cleared_offer_ids text[] not null default '{}'::text[],
-  retired_at timestamptz not null default now()
-);
-create table if not exists public.national_retired_artwork_candidate_reasons (
-  candidate_id uuid primary key,
-  automation_reasons jsonb not null,
-  retired_at timestamptz not null default now()
-);
-alter table public.national_retired_generated_artwork enable row level security;
-alter table public.national_retired_artwork_candidate_reasons enable row level security;
+-- 6. Withdrawn permission removes official images --------------------------------------------------
+-- When an administrator withdraws reuse permission or an approved host, every automation offer of that source that
+-- shows an official image which is no longer allowed loses it at once. Manual offers, archived offers, administrator
+-- images and generated artwork are untouched.
+create or replace function public.national_offer_sources_withdraw_images()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  v_prior text := coalesce(current_setting('national.automation_actor', true), '');
+  v_offer record;
+begin
+  perform set_config('national.automation_actor', 'on', true);
+  for v_offer in
+    select o.id, o.publication_status, i.id as image_id
+    from public.national_offers o
+    join public.national_automation_images i
+      on i.brand_id = o.brand_id and i.public_url = o.offer_image_url and i.kind = 'authorised_source'
+    where o.source_id = new.id
+      and o.origin = 'automation'
+      and o.publication_status <> 'archived'
+      and not public.national_automation_official_image_allowed(new.id, o.offer_key, i.id)
+    for update of o
+  loop
+    update public.national_offers o set offer_image_url = null, updated_at = now() where o.id = v_offer.id;
+    insert into public.national_admin_audit_logs
+      (actor_user_id, action, entity_type, entity_id, changed_fields, before_summary, after_summary)
+    values (
+      null, 'automation.offer_image_withdrawn', 'national_offer', v_offer.id::text, array['offer_image_url'],
+      jsonb_build_object('had_image', true, 'image_id', v_offer.image_id),
+      jsonb_build_object('actor_type', 'system', 'system_actor', 'national_automation', 'brand_id', new.brand_id,
+                         'source_id', new.id, 'reason', 'image_reuse_withdrawn',
+                         'publication_status', v_offer.publication_status));
+  end loop;
+  perform set_config('national.automation_actor', v_prior, true);
+  return null;
+end;
+$$;
 
-insert into public.national_retired_generated_artwork
-  (image_id, brand_id, content_sha256, storage_path, public_url, width, height, bytes, created_at, cleared_offer_ids)
-select i.id, i.brand_id, i.content_sha256, i.storage_path, i.public_url, i.width, i.height, i.bytes, i.created_at,
-       coalesce((select array_agg(o.id::text) from public.national_offers o
-                 where o.origin = 'automation' and o.offer_image_url = i.public_url), '{}'::text[])
-from public.national_automation_images i
-where i.kind = 'generated_artwork'
-on conflict (image_id) do nothing;
+-- A WHEN clause (not UPDATE OF) so changes made by BEFORE triggers on the source are also seen.
+drop trigger if exists national_offer_sources_withdraw_images on public.national_offer_sources;
+create trigger national_offer_sources_withdraw_images
+  after update on public.national_offer_sources
+  for each row
+  when (old.image_reuse_authorised is distinct from new.image_reuse_authorised
+        or old.image_hosts is distinct from new.image_hosts)
+  execute function public.national_offer_sources_withdraw_images();
 
-update public.national_offers o set offer_image_url = null, updated_at = now()
-where o.origin = 'automation'
-  and o.offer_image_url in (select r.public_url from public.national_retired_generated_artwork r);
-
-insert into public.national_retired_artwork_candidate_reasons (candidate_id, automation_reasons)
-select c.id, c.automation_reasons from public.national_offer_candidates c
-where exists (
-  select 1 from jsonb_array_elements(c.automation_reasons) e
-  where jsonb_typeof(e) = 'object' and e ->> 'artwork_url' in (select r.public_url from public.national_retired_generated_artwork r))
-on conflict (candidate_id) do nothing;
-
-update public.national_offer_candidates c
-set automation_reasons = coalesce((
-  select jsonb_agg(e order by n) from jsonb_array_elements(c.automation_reasons) with ordinality as t(e, n)
-  where not (jsonb_typeof(e) = 'object'
-             and e ->> 'artwork_url' in (select r.public_url from public.national_retired_generated_artwork r))), '[]'::jsonb)
-where c.id in (select r.candidate_id from public.national_retired_artwork_candidate_reasons r);
-
--- Images still shown on a manual offer stay registered so that offer keeps working.
-delete from public.national_automation_images i
-where i.kind = 'generated_artwork'
-  and not exists (select 1 from public.national_offers o where o.offer_image_url = i.public_url);
-
--- 8. Access control -------------------------------------------------------------------------------
+-- 9. Access control -------------------------------------------------------------------------------
+-- Matches the foundations pattern: SECURITY INVOKER functions plus narrow table grants to service_role.
+-- The scan inserts observations and updates them (supersede, last seen, attach); nothing deletes them.
 revoke all on table public.national_offer_image_observations from public, anon, authenticated, service_role;
-grant select on table public.national_offer_image_observations to service_role;
-revoke all on table public.national_retired_generated_artwork from public, anon, authenticated, service_role;
-revoke all on table public.national_retired_artwork_candidate_reasons from public, anon, authenticated, service_role;
-grant select on table public.national_retired_generated_artwork to service_role;
+grant select, insert, update on table public.national_offer_image_observations to service_role;
 
+revoke all on function public.national_image_url_host(text) from public, anon, authenticated, service_role;
+revoke all on function public.national_automation_official_image_allowed(uuid, text, uuid) from public, anon, authenticated, service_role;
+revoke all on function public.national_offer_sources_withdraw_images() from public, anon, authenticated, service_role;
 revoke all on function public.national_automation_register_image(text, text, text, text, text, text, integer, integer, integer, text) from public, anon, authenticated, service_role;
 revoke all on function public.national_automation_apply_offer(uuid, text, uuid, uuid, text, text, jsonb, jsonb, boolean) from public, anon, authenticated, service_role;
 revoke all on function public.national_automation_observe_image(uuid, text, text, text, text, text, text, text, text)
@@ -627,6 +709,9 @@ revoke all on function public.national_automation_observe_image(uuid, text, text
 revoke all on function public.national_automation_attach_observed_image(uuid, text, uuid) from public, anon, authenticated, service_role;
 revoke all on function public.national_automation_set_offer_image(uuid, text, uuid) from public, anon, authenticated, service_role;
 
+-- The rule helpers are called from inside the invoker functions and the trigger, so service_role executes them.
+grant execute on function public.national_image_url_host(text) to service_role;
+grant execute on function public.national_automation_official_image_allowed(uuid, text, uuid) to service_role;
 grant execute on function public.national_automation_register_image(text, text, text, text, text, text, integer, integer, integer, text) to service_role;
 grant execute on function public.national_automation_apply_offer(uuid, text, uuid, uuid, text, text, jsonb, jsonb, boolean) to service_role;
 grant execute on function public.national_automation_observe_image(uuid, text, text, text, text, text, text, text, text) to service_role;
@@ -635,6 +720,3 @@ grant execute on function public.national_automation_set_offer_image(uuid, text,
 
 notify pgrst, 'reload schema';
 commit;
-
--- After review, the retired artwork files can be listed for manual deletion from storage with:
---   select storage_path from public.national_retired_generated_artwork order by retired_at;

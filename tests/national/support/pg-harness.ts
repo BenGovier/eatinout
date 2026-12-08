@@ -43,6 +43,17 @@ export class SupabaseLike {
   private fkCache: Promise<ForeignKey[]> | null = null
   constructor(readonly pg: PGlite) {}
 
+  /**
+   * Runs one client request as service_role in its own transaction, like a PostgREST request made with the
+   * service-role key, so missing table and function grants fail here instead of only in production.
+   */
+  async run<T>(sql: string, params: unknown[] = []) {
+    return this.pg.transaction(async (tx) => {
+      await tx.query("set local role service_role")
+      return tx.query<T>(sql, params)
+    })
+  }
+
   private foreignKeys() {
     this.fkCache ??= this.pg
       .query<ForeignKey>(
@@ -103,7 +114,7 @@ export class SupabaseLike {
     const keys = Object.keys(params)
     const args = keys.map((k, i) => `${k} => $${i + 1}`).join(", ")
     try {
-      const { rows, fields } = await this.pg.query<Record<string, unknown>>(
+      const { rows, fields } = await this.run<Record<string, unknown>>(
         `select * from public.${name}(${args})`,
         keys.map((k) => toParam(params[k])),
       )
@@ -263,7 +274,7 @@ class Query implements PromiseLike<Result> {
         if (this.offsetN !== null) sql += ` offset ${this.offsetN}`
       }
       if (this.returning) sql += ` returning ${await this.db.selectList(this.table, this.table, this.columns)}`
-      const { rows } = await this.db.pg.query(sql, params)
+      const { rows } = await this.db.run(sql, params)
       if (this.strictSingle && rows.length !== 1) {
         return { data: null, error: { code: "PGRST116", message: `expected one row, got ${rows.length}` } }
       }
@@ -275,7 +286,7 @@ class Query implements PromiseLike<Result> {
           return `$${countParams.length}`
         }
         const countWhere = this.filters.length ? ` where ${this.filters.map((f) => f.sql(cp)).join(" and ")}` : ""
-        const c = await this.db.pg.query<{ n: number }>(`select count(*)::int as n from ${this.table}${countWhere}`, countParams)
+        const c = await this.db.run<{ n: number }>(`select count(*)::int as n from ${this.table}${countWhere}`, countParams)
         count = c.rows[0].n
       }
       if (this.headOnly) return { data: null, error: null, count }
@@ -295,7 +306,7 @@ export const BASE_SCHEMA = `
   do $$ begin
     if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon; end if;
     if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
-    if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role; end if;
+    if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role bypassrls; end if;
   end $$;
   create table public.national_brands (id text primary key, name text not null, slug text, description text,
     status text not null default 'draft', logo_url text, website_url text, affiliate_network text,
@@ -313,6 +324,9 @@ export const BASE_SCHEMA = `
     action text, entity_type text, entity_id text, changed_fields text[], before_summary jsonb, after_summary jsonb,
     created_at timestamptz default now());
   create table public.national_offer_events (id uuid primary key default gen_random_uuid());
+  -- Supabase's default privileges give service_role full access to pre-existing public tables.
+  grant usage on schema public to service_role;
+  grant all on all tables in schema public to service_role;
 `
 
 const MIGRATIONS = [
