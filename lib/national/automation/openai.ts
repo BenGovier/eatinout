@@ -1,15 +1,21 @@
 import { OPENAI_MAX_RESPONSE_BYTES, OPENAI_TIMEOUT_MS, readBounded } from "./provider-config"
 
 /**
- * Outcome of one OpenAI request.
- *   ok        the model answered; tokens are the provider-reported usage (billed even if the output is invalid).
- *   rejected  refused before generation (auth, quota, rate limit, bad request): not billed.
- *   unknown   timeout, network error or 5xx: billing unknown, leave the reservation at its estimate.
+ * Outcome of one OpenAI request, classified only by what is actually known about billing.
+ *   ok           the model answered; tokens are the provider-reported usage (billed even if the output is invalid).
+ *   not_charged  HTTP 401: unauthenticated, so there is no account it could be billed to. Settled as committed at zero.
+ *   unknown      everything else (429 including insufficient_quota, other 4xx, 5xx, timeout, network, bad body).
+ *                No documented guarantee these are free, so the reservation stays counted at its estimate.
+ * This is a direct fetch with no SDK, so there are no automatic retries.
  */
 export type ExtractOutcome =
   | { kind: "ok"; inputTokens: number; outputTokens: number; content: string | null; refusal: boolean; truncated: boolean }
-  | { kind: "rejected"; code: "provider_auth" | "provider_payment" | "rate_limited" | "provider_rejected"; httpStatus: number }
-  | { kind: "unknown"; code: "provider_timeout" | "provider_unavailable" | "provider_invalid_response"; httpStatus: number | null }
+  | { kind: "not_charged"; code: "provider_auth"; httpStatus: 401 }
+  | {
+      kind: "unknown"
+      code: "provider_payment" | "rate_limited" | "provider_rejected" | "provider_timeout" | "provider_unavailable" | "provider_invalid_response"
+      httpStatus: number | null
+    }
 
 export type ExtractFn = (input: {
   apiKey: string
@@ -59,14 +65,16 @@ export const openaiExtract: ExtractFn = async ({ apiKey, model, system, user, sc
 }
 
 export async function interpretOpenAiResponse(res: Response): Promise<ExtractOutcome> {
-  if (res.status === 401 || res.status === 403) return { kind: "rejected", code: "provider_auth", httpStatus: res.status }
+  if (res.status === 401) return { kind: "not_charged", code: "provider_auth", httpStatus: 401 }
   if (res.status === 429) {
     const text = await readBounded(res, 20_000).catch(() => null)
     const quota = text ? /insufficient_quota/.test(text) : false
-    return { kind: "rejected", code: quota ? "provider_payment" : "rate_limited", httpStatus: res.status }
+    return { kind: "unknown", code: quota ? "provider_payment" : "rate_limited", httpStatus: res.status }
   }
-  if (res.status >= 400 && res.status < 500) return { kind: "rejected", code: "provider_rejected", httpStatus: res.status }
-  if (res.status >= 500) return { kind: "unknown", code: "provider_unavailable", httpStatus: res.status }
+  if (res.status >= 400 && res.status < 500) return { kind: "unknown", code: "provider_rejected", httpStatus: res.status }
+  if (res.status >= 500 || res.status < 200 || res.status >= 300) {
+    return { kind: "unknown", code: "provider_unavailable", httpStatus: res.status }
+  }
 
   const text = await readBounded(res, OPENAI_MAX_RESPONSE_BYTES).catch(() => null)
   if (text === null) return { kind: "unknown", code: "provider_invalid_response", httpStatus: res.status }

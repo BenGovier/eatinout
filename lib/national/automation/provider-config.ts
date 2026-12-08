@@ -2,8 +2,10 @@
  * Server-side provider configuration and pricing assumptions. Every value can be overridden by an environment
  * variable; none of them is a secret except the two API keys, which are only ever read here, on the server.
  *
- * Pricing assumptions (conservative, rounded up, treated as pence even where the provider bills in USD so
- * estimates are never lower than the real charge at normal exchange rates):
+ * Pricing assumptions. These are ESTIMATES, not guaranteed upper bounds: provider prices, plans and exchange
+ * rates change, and a real charge can exceed the reservation. Settlement records the actual charge and flags
+ * any overrun, and later reservations count actual spend, so an overrun still blocks further requests.
+ * Values are rounded up and USD prices are treated as pence:
  *   Firecrawl  basic /v2/scrape of one page, markdown only, no JSON/AI mode, no PDF parsing = 1 credit.
  *              Credit cost assumed 1p (Hobby is ~0.53p/credit). Reservation per scrape: 5 credits.
  *   OpenAI     default model gpt-4o-mini (Structured Outputs supported).

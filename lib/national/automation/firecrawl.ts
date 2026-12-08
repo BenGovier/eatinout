@@ -1,16 +1,22 @@
 import { FIRECRAWL_MAX_RESPONSE_BYTES, FIRECRAWL_TIMEOUT_MS, readBounded } from "./provider-config"
 
 /**
- * Outcome of one Firecrawl request.
- *   ok        the provider answered; credits are what it reports it charged (1 for a basic scrape).
- *   rejected  the provider refused before doing billable work (auth, payment, rate limit, bad request).
- *   unknown   the request may or may not have been billed (timeout, network error, provider 5xx).
- *             The caller must leave the budget reservation counted at its estimate.
+ * Outcome of one Firecrawl request, classified only by what is actually known about billing.
+ *   ok           the provider answered; credits are what it reports it charged.
+ *   not_charged  HTTP 401: the request was not authenticated, so there is no account it could be billed to.
+ *                Settled as committed with zero cost and zero credits (a dispatched reservation cannot be released).
+ *   unknown      everything else that is not a success, including 402, 429, other 4xx, 5xx, timeouts, network
+ *                errors and malformed bodies. There is no documented guarantee these are free, so the
+ *                reservation stays counted at its estimate until the real charge is reconciled.
  */
 export type ScrapeOutcome =
   | { kind: "ok"; credits: number; markdown: string; finalUrl: string | null; siteStatus: number | null; title: string | null }
-  | { kind: "rejected"; code: "provider_auth" | "provider_payment" | "rate_limited" | "provider_rejected"; httpStatus: number }
-  | { kind: "unknown"; code: "provider_timeout" | "provider_unavailable" | "provider_invalid_response"; httpStatus: number | null }
+  | { kind: "not_charged"; code: "provider_auth"; httpStatus: 401 }
+  | {
+      kind: "unknown"
+      code: "provider_payment" | "rate_limited" | "provider_rejected" | "provider_timeout" | "provider_unavailable" | "provider_invalid_response"
+      httpStatus: number | null
+    }
 
 export type ScrapeFn = (input: { url: string; apiKey: string; signal?: AbortSignal }) => Promise<ScrapeOutcome>
 
@@ -57,11 +63,13 @@ export const firecrawlScrape: ScrapeFn = async ({ url, apiKey, signal }) => {
 }
 
 export async function interpretFirecrawlResponse(res: Response): Promise<ScrapeOutcome> {
-  if (res.status === 401 || res.status === 403) return { kind: "rejected", code: "provider_auth", httpStatus: res.status }
-  if (res.status === 402) return { kind: "rejected", code: "provider_payment", httpStatus: res.status }
-  if (res.status === 429) return { kind: "rejected", code: "rate_limited", httpStatus: res.status }
-  if (res.status >= 400 && res.status < 500) return { kind: "rejected", code: "provider_rejected", httpStatus: res.status }
-  if (res.status >= 500) return { kind: "unknown", code: "provider_unavailable", httpStatus: res.status }
+  if (res.status === 401) return { kind: "not_charged", code: "provider_auth", httpStatus: 401 }
+  if (res.status === 402) return { kind: "unknown", code: "provider_payment", httpStatus: res.status }
+  if (res.status === 429) return { kind: "unknown", code: "rate_limited", httpStatus: res.status }
+  if (res.status >= 400 && res.status < 500) return { kind: "unknown", code: "provider_rejected", httpStatus: res.status }
+  if (res.status >= 500 || res.status < 200 || res.status >= 300) {
+    return { kind: "unknown", code: "provider_unavailable", httpStatus: res.status }
+  }
 
   const text = await readBounded(res, FIRECRAWL_MAX_RESPONSE_BYTES).catch(() => null)
   if (text === null) return { kind: "unknown", code: "provider_invalid_response", httpStatus: res.status }

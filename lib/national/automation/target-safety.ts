@@ -41,10 +41,13 @@ export function isPrivateAddress(address: string): boolean {
   )
 }
 
-/** Same host, or the www/non-www twin of it. Anything else is an unapproved host. */
+/**
+ * Exactly the approved host (case and trailing dot ignored). No www/non-www twin, subdomain or parent domain is
+ * trusted automatically: a redirect to any other host is refused, even one on the same brand's domain.
+ */
 export function hostMatchesApproved(host: string, allowedHost: string): boolean {
-  const strip = (value: string) => value.toLowerCase().replace(/\.$/, "").replace(/^www\./, "")
-  return strip(host) === strip(allowedHost)
+  const clean = (value: string) => value.toLowerCase().replace(/\.$/, "")
+  return clean(host) === clean(allowedHost)
 }
 
 export type TargetCheck = { ok: true; url: string; host: string } | { ok: false; code: "unsafe_url" | "unapproved_host" | "private_network" | "dns_failed" }
