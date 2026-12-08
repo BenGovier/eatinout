@@ -14,6 +14,9 @@ const PAGE = [
   "Book online at https://bellaforno.example/book to claim. Valid until 31 January 2027.",
   "Not available with any other offer. One discount per table.",
 ].join("\n\n")
+// A different page fingerprint forces re-extraction of the same offer (same offer key) on the next scan.
+const pageState = { markdown: PAGE }
+const CHANGED_PAGE = `${PAGE}\n\nOur new spring menu is now available.`
 const MODEL_OUTPUT = JSON.stringify({
   offers: [
     {
@@ -36,7 +39,7 @@ const MODEL_OUTPUT = JSON.stringify({
 
 vi.mock("@/lib/national/automation/firecrawl", async (orig) => ({
   ...(await orig<object>()),
-  firecrawlScrape: async () => ({ kind: "ok", credits: 1, markdown: PAGE, finalUrl: "https://bellaforno.example/offers", siteStatus: 200, title: "Offers" }),
+  firecrawlScrape: async () => ({ kind: "ok", credits: 1, markdown: pageState.markdown, finalUrl: "https://bellaforno.example/offers", siteStatus: 200, title: "Offers" }),
 }))
 vi.mock("@/lib/national/automation/openai", async (orig) => ({
   ...(await orig<object>()),
@@ -46,6 +49,7 @@ vi.mock("@/lib/national/automation/target-safety", async (orig) => ({ ...(await 
 
 import { runManualScan } from "@/lib/national/automation/discovery"
 import { supabaseAutoPublishDeps } from "@/lib/national/automation/auto-publish"
+import { offerKey } from "@/lib/national/automation/extraction"
 
 const SOURCE = "44444444-4444-4444-8444-444444444444"
 const ARTWORK = "https://cdn.example.com/national/bella/artwork.webp"
@@ -57,6 +61,7 @@ beforeAll(() => {
 })
 
 async function setup(logoUrl: string | null) {
+  pageState.markdown = PAGE
   const { pg, db } = await createDatabase(`
     insert into national_brands (id, name, slug, status, logo_url) values
       ('bella', 'Bella Forno', 'bella-forno', 'active', ${logoUrl ? `'${logoUrl}'` : "null"});
@@ -147,5 +152,100 @@ describe("national automatic publication", () => {
     )
     expect(candidate.rows[0]).toMatchObject({ review_status: "pending", automation_status: "exception" })
     expect(candidate.rows[0].automation_reasons).toContain("brand_logo_missing")
+  }, 120_000)
+})
+
+const LOGO = "https://cdn.example.com/bella-forno/logo.png"
+
+async function publishedOffer() {
+  const ctx = await setup(LOGO)
+  const first = await ctx.scan()
+  expect(first.status).toBe("completed")
+  const offer = await ctx.pg.query<{ id: string }>(`select id from national_offers`)
+  expect(offer.rows).toHaveLength(1)
+  return { ...ctx, offerId: offer.rows[0].id }
+}
+
+describe("national automatic publication protections", () => {
+  it("never replaces an existing affiliate destination", async () => {
+    const { pg, scan, offerId } = await publishedOffer()
+    const affiliate = "https://partner.example/track?offer=bella-25"
+    await pg.query(`update national_offer_destinations set destination_url = $1 where offer_id = $2`, [affiliate, offerId])
+
+    pageState.markdown = CHANGED_PAGE
+    await scan()
+
+    const destination = await pg.query<{ destination_url: string }>(
+      `select destination_url from national_offer_destinations where offer_id = $1`,
+      [offerId],
+    )
+    expect(destination.rows[0].destination_url).toBe(affiliate)
+    const offers = await pg.query<{ publication_status: string }>(`select publication_status from national_offers`)
+    expect(offers.rows).toEqual([{ publication_status: "published" }])
+  }, 120_000)
+
+  it("never changes an offer that was added manually", async () => {
+    // Manual offers cannot carry an automation offer key (national_offers_manual_has_no_automation_links), so
+    // automation can never match, update or publish one, even when the titles are identical.
+    const { pg, scan } = await setup(LOGO)
+    await pg.query(
+      `insert into national_offers (id, brand_id, title, offer_image_url, publication_status)
+       values ('bella-manual', 'bella', '25% off main courses for students', $1, 'draft')`,
+      [ARTWORK],
+    )
+    await expect(
+      pg.query(`update national_offers set offer_key = $1 where id = 'bella-manual'`, [
+        offerKey("bella", "25% off main courses for students", "Students"),
+      ]),
+    ).rejects.toThrow()
+
+    pageState.markdown = CHANGED_PAGE
+    await scan()
+
+    const manual = await pg.query<{ title: string; publication_status: string; origin: string }>(
+      `select title, publication_status, origin from national_offers where id = 'bella-manual'`,
+    )
+    expect(manual.rows).toEqual([{ title: "25% off main courses for students", publication_status: "draft", origin: "manual" }])
+    const destinations = await pg.query(`select offer_id from national_offer_destinations where offer_id = 'bella-manual'`)
+    expect(destinations.rows).toHaveLength(0)
+  }, 120_000)
+
+  it("never republishes an archived offer", async () => {
+    const { pg, scan, offerId } = await publishedOffer()
+    await pg.query(`update national_offers set publication_status = 'archived' where id = $1`, [offerId])
+
+    pageState.markdown = CHANGED_PAGE
+    await scan()
+
+    const offers = await pg.query<{ publication_status: string }>(`select publication_status from national_offers`)
+    expect(offers.rows).toEqual([{ publication_status: "archived" }])
+  }, 120_000)
+
+  it("pauses only automation offers past their stored end date, and only while expiry is on", async () => {
+    const { pg, offerId } = await publishedOffer()
+    await pg.query(`update national_offers set ends_at = now() - interval '1 day' where id = $1`, [offerId])
+    await pg.query(
+      `insert into national_offers (id, brand_id, title, offer_image_url, publication_status, ends_at)
+       values ('bella-manual', 'bella', 'Kids eat free on Sundays', $1, 'published', now() - interval '1 day')`,
+      [ARTWORK],
+    )
+    const status = async (id: string) =>
+      (await pg.query<{ publication_status: string }>(`select publication_status from national_offers where id = $1`, [id]))
+        .rows[0].publication_status
+
+    await pg.query(`update national_automation_settings set auto_expiry_enabled = false`)
+    await pg.query(`select * from national_automation_expire_offers(50)`)
+    expect(await status(offerId)).toBe("published")
+
+    await pg.query(`update national_automation_settings set auto_expiry_enabled = true`)
+    await pg.query(`select * from national_automation_expire_offers(50)`)
+    expect(await status(offerId)).toBe("paused")
+    expect(await status("bella-manual")).toBe("published")
+
+    const audit = await pg.query<{ actor_user_id: string }>(
+      `select actor_user_id from national_admin_audit_logs where action = 'automation.offer_expired' and entity_id = $1`,
+      [offerId],
+    )
+    expect(audit.rows).toEqual([{ actor_user_id: "system:national-automation" }])
   }, 120_000)
 })
