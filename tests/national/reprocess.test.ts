@@ -68,12 +68,18 @@ function makeDeps(opts: {
   scan?: ManualScanResult
   update?: "ok" | "conflict" | "duplicate_version"
   autoPublication?: boolean
+  lifecycle?: boolean
+  scheduled?: boolean
   restored?: { id: string } | null
 } = {}) {
   const updates: { id: string; expectedHash: string; values: CandidateUpdate }[] = []
   const store: ReprocessStore = {
     loadCandidate: vi.fn(async () => (opts.candidate === undefined ? CANDIDATE : opts.candidate)),
-    autoPublicationEnabled: vi.fn(async () => opts.autoPublication ?? false),
+    publicationSettings: vi.fn(async () => ({
+      auto_publication_enabled: opts.autoPublication ?? false,
+      auto_expiry_enabled: opts.lifecycle ?? false,
+      scheduled_scanning_enabled: opts.scheduled ?? false,
+    })),
     context: vi.fn(async () => ({
       source: { id: "s-1", brand_id: "b-1", url: "https://brand.example/offers", allowed_host: "brand.example", image_reuse_authorised: false },
       brand: { id: "b-1", name: "Brand", status: "active", logo_url: "https://brand.example/logo.png" },
@@ -185,6 +191,47 @@ describe("reprocessCandidate", () => {
     const out = await reprocessCandidate(deps, { candidateId: "c-1", mode: "rejected" })
     expect(out.result).toBe("unchanged_rejected")
     expect(updates).toHaveLength(0)
+  })
+
+  describe("dates under live settings: lifecycle ON, scheduled ON, auto publication OFF", () => {
+    const live = { lifecycle: true, scheduled: true, autoPublication: false }
+    const undated = () => {
+      const s = summary()
+      const match = (s as unknown as { reprocessMatch: { extracted: Record<string, unknown> } }).reprocessMatch
+      match.extracted = { ...match.extracted, starts_on: null, ends_on: null }
+      return completed(s)
+    }
+
+    it("does not block a candidate with no expiry date (PizzaExpress regression)", async () => {
+      const { deps, updates } = makeDeps({ ...live, scan: undated() })
+      const out = await reprocessCandidate(deps, { candidateId: "c-1", mode: "pending" })
+      expect(out.result).toBe("updated")
+      expect(out.outstanding).not.toContain("expiry_not_established")
+      expect(updates[0].values.automation_reasons).not.toContain("expiry_not_established")
+      // Publication itself is still off, which is the only remaining requirement.
+      expect(out.outstanding).toEqual(["auto_publication_disabled"])
+    })
+
+    it("still blocks a known expired offer", async () => {
+      const s = summary()
+      const match = (s as unknown as { reprocessMatch: { extracted: Record<string, unknown> } }).reprocessMatch
+      match.extracted = { ...match.extracted, ends_on: "2026-11-30" }
+      const { deps } = makeDeps({ ...live, scan: completed(s) })
+      const out = await reprocessCandidate(deps, { candidateId: "c-1", mode: "pending" })
+      expect(out.outstanding).toContain("expired")
+    })
+
+    it("requires an expiry when scheduled scanning is off", async () => {
+      const { deps } = makeDeps({ ...live, scheduled: false, scan: undated() })
+      const out = await reprocessCandidate(deps, { candidateId: "c-1", mode: "pending" })
+      expect(out.outstanding).toContain("expiry_not_established")
+    })
+
+    it("requires an expiry when lifecycle monitoring is off", async () => {
+      const { deps } = makeDeps({ ...live, lifecycle: false, scan: undated() })
+      const out = await reprocessCandidate(deps, { candidateId: "c-1", mode: "pending" })
+      expect(out.outstanding).toContain("expiry_not_established")
+    })
   })
 
   it("does not create a candidate for a version that was already reviewed", async () => {

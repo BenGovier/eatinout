@@ -23,7 +23,7 @@ import {
   type SourceScanSummary,
   type VerifiedDates,
 } from "./scan-pipeline"
-import { londonDate } from "./date-readiness"
+import { datesOptional, londonDate } from "./date-readiness"
 import {
   autoPublishPending,
   emptySummary,
@@ -370,7 +370,7 @@ async function runScan(
       : null
     const lifecycleMonitoring = settings.data.auto_expiry_enabled
     // Missing dates stop blocking publication only while monitoring is both on and scheduled.
-    const lifecycleOperational = lifecycleMonitoring && settings.data.scheduled_scanning_enabled
+    const lifecycleOperational = datesOptional(settings.data)
     // An unchanged fingerprint is not a verification, so sources with live automation offers are always
     // extracted afresh while monitoring is on. That gives every live offer a genuine check each scan.
     const monitoredSourceIds = new Set<string>()

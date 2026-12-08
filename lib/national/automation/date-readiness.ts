@@ -92,6 +92,16 @@ export function hasExpired(endsOn: string, now: Date): boolean {
   return end !== null && new Date(end).getTime() <= now.getTime()
 }
 
+export type LifecycleSettings = { auto_expiry_enabled: boolean; scheduled_scanning_enabled: boolean }
+
+/**
+ * The single rule for whether missing dates may stop blocking publication: lifecycle monitoring must be on and
+ * scheduled scanning must be running to perform its checks. Every readiness path passes this to assessDates.
+ */
+export function datesOptional(settings: LifecycleSettings | null | undefined): boolean {
+  return Boolean(settings?.auto_expiry_enabled && settings?.scheduled_scanning_enabled)
+}
+
 /**
  * Classifies a candidate's promotion dates and returns the requirements that hold it back from automatic
  * publication. Only a verified expiry that is unchanged from any previous verification, and still in the future,

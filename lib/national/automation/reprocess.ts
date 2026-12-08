@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { buildOfferPayload, prepareOfferImage, type AutomationBrand, type AutomationSource, type OfferPayload } from "./auto-publish"
 import { storedArtworkUrl } from "./automation-reasons"
+import { datesOptional, type LifecycleSettings } from "./date-readiness"
 import { runReprocessScan, type ManualScanResult } from "./discovery"
 import type { ReprocessTarget, SourceScanSummary } from "./scan-pipeline"
 import { defaultResolver } from "./target-safety"
@@ -65,9 +66,11 @@ export type CandidateUpdate = {
   automation_checked_at: string
 }
 
+export type PublicationSettings = LifecycleSettings & { auto_publication_enabled: boolean }
+
 export type ReprocessStore = {
   loadCandidate(id: string): Promise<ReprocessCandidateRow | null>
-  autoPublicationEnabled(): Promise<boolean>
+  publicationSettings(): Promise<PublicationSettings>
   context(sourceId: string, brandId: string): Promise<{ source: AutomationSource & { url: string }; brand: AutomationBrand }>
   /**
    * One conditional UPDATE: applies only while the row is still pending with the expected content hash.
@@ -171,14 +174,22 @@ export async function reprocessCandidate(deps: ReprocessDeps, input: { candidate
     )
   }
 
-  const { source, brand } = await deps.store.context(candidate.source_id, candidate.brand_id)
-  const { offer, blockers } = buildOfferPayload(fresh.extracted, { pageUrl: source.url, now: now() })
+  const [{ source, brand }, settings] = await Promise.all([
+    deps.store.context(candidate.source_id, candidate.brand_id),
+    deps.store.publicationSettings(),
+  ])
+  // Same readiness rules as automatic publication, including when missing dates are allowed.
+  const { offer, blockers } = buildOfferPayload(fresh.extracted, {
+    pageUrl: source.url,
+    now: now(),
+    lifecycleMonitoring: datesOptional(settings),
+  })
   if (candidate.matched_offer_id) blockers.unshift("possible_manual_duplicate")
   const imageUrl =
     (!contentChanged ? storedArtworkUrl(candidate.automation_reasons) : null) ??
     (await deps.store.prepareImage({ brand, source, offer }).catch(() => null))
   if (!imageUrl) blockers.push("image_failed")
-  if (!(await deps.store.autoPublicationEnabled())) blockers.push("auto_publication_disabled")
+  if (!settings.auto_publication_enabled) blockers.push("auto_publication_disabled")
 
   const outstanding = [...new Set(blockers)]
   const reasons: unknown[] = outstanding.slice(0, 20)
@@ -260,14 +271,18 @@ export function supabaseReprocessDeps(db: SupabaseClient, adminId: string): Repr
         if (error) throw new Error(`candidate lookup failed: ${error.message}`)
         return (data as ReprocessCandidateRow | null) ?? null
       },
-      async autoPublicationEnabled() {
+      async publicationSettings() {
         const { data, error } = await db
           .from("national_automation_settings")
-          .select("auto_publication_enabled")
+          .select("auto_publication_enabled, auto_expiry_enabled, scheduled_scanning_enabled")
           .eq("id", SETTINGS_ID)
-          .maybeSingle<{ auto_publication_enabled: boolean }>()
+          .maybeSingle<PublicationSettings>()
         if (error) throw new Error(`settings lookup failed: ${error.message}`)
-        return Boolean(data?.auto_publication_enabled)
+        return {
+          auto_publication_enabled: Boolean(data?.auto_publication_enabled),
+          auto_expiry_enabled: Boolean(data?.auto_expiry_enabled),
+          scheduled_scanning_enabled: Boolean(data?.scheduled_scanning_enabled),
+        }
       },
       async context(sourceId, brandId) {
         const [brand, source] = await Promise.all([
