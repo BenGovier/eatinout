@@ -8,7 +8,8 @@ export const SUPPORTED_SOURCE_TYPES: readonly SourceType[] = ["official_page"]
 export const SOURCE_STATUSES = ["pending_verification", "active", "paused"] as const
 export type SourceStatus = (typeof SOURCE_STATUSES)[number]
 
-export const SCAN_FREQUENCIES_HOURS = [6, 12, 24, 48, 72, 168] as const
+/** Live offers are monitored at least daily, so no source is scanned less often than every 24 hours. */
+export const SCAN_FREQUENCIES_HOURS = [6, 12, 24] as const
 
 export const MAX_LABEL_LENGTH = 120
 export const MAX_NOTE_LENGTH = 1000

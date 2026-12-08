@@ -165,7 +165,7 @@ describe("national automation handlers against the migrated schema", () => {
     // column default so the handler's updated_at concurrency check compares like production does.
     await dbHandle.query(`update national_offer_sources set updated_at = date_trunc('milliseconds', updated_at) where id = $1`, [id])
     const patch = (body: unknown) => handleUpdateSource(send("PATCH", `/api/admin/national/automation/sources/${id}`, body), id, deps)
-    await ok(await patch({ action: "update", label: "Deals", scan_frequency_hours: 48 }))
+    await ok(await patch({ action: "update", label: "Deals", scan_frequency_hours: 12 }))
     await ok(
       await patch({
         action: "verify",

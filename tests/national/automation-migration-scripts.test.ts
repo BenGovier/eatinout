@@ -9,6 +9,8 @@ const read = (path: string) => readFileSync(join(supabaseDir, path), "utf8")
 const migration = read("migrations/20261209120000_national_offer_automation.sql")
 const rollback = read("scripts/20261209120000_national_offer_automation_rollback.sql")
 const verify = read("scripts/20261209120000_national_offer_automation_verify.sql")
+const lifecycleMigration = read("migrations/20261210120000_national_offer_lifecycle.sql")
+const lifecycleRollback = read("scripts/20261210120000_national_offer_lifecycle_rollback.sql")
 
 type CheckRow = { check_name: string; ok: boolean }
 
@@ -25,6 +27,8 @@ describe("national offer automation migration scripts", () => {
     expect(installed.length).toBeGreaterThan(0)
     expect(installed.filter((row) => !row.ok)).toEqual([])
 
+    // The lifecycle migration builds on this one, so it is rolled back first.
+    await pg.exec(lifecycleRollback)
     await pg.exec(rollback)
 
     const functions = await pg.query<{ n: number }>(
@@ -53,5 +57,29 @@ describe("national offer automation migration scripts", () => {
     await pg.exec(migration)
     const reapplied = await runVerify()
     expect(reapplied.filter((row) => !row.ok)).toEqual([])
+  }, 120_000)
+
+  it("rolls back and reapplies the lifecycle migration cleanly", async () => {
+    const { pg } = await createDatabase("")
+    const lifecycleObjects = async () =>
+      (
+        await pg.query<{ functions: number; columns: number }>(
+          `select
+             (select count(*)::int from pg_proc where proname in
+               ('national_automation_record_check', 'national_automation_pause_unverified', 'national_offers_clear_lifecycle_reason')) as functions,
+             (select count(*)::int from information_schema.columns where table_schema = 'public' and table_name = 'national_offers'
+               and column_name in ('lifecycle_missing_checks', 'lifecycle_paused_reason')) as columns`,
+        )
+      ).rows[0]
+
+    expect(await lifecycleObjects()).toEqual({ functions: 3, columns: 2 })
+    await pg.exec(lifecycleRollback)
+    expect(await lifecycleObjects()).toEqual({ functions: 0, columns: 0 })
+    const expiry = await pg.query<{ n: number }>(
+      `select count(*)::int as n from pg_proc where proname = 'national_automation_expire_offers'`,
+    )
+    expect(expiry.rows[0].n).toBe(1)
+    await pg.exec(lifecycleMigration)
+    expect(await lifecycleObjects()).toEqual({ functions: 3, columns: 2 })
   }, 120_000)
 })

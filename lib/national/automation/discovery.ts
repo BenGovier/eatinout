@@ -19,6 +19,7 @@ import {
   type ReprocessTarget,
   type ScanSource,
   type ScanStore,
+  type LifecycleCheck,
   type SourceScanSummary,
   type VerifiedDates,
 } from "./scan-pipeline"
@@ -163,8 +164,12 @@ export type ManualScanResult =
       runId: string
       sources: SourceScanSummary[]
       automation?: AutoPublishSummary
-      expired?: number
-      stoppedForTime?: boolean
+  expired?: number
+  /** Offers paused after two consecutive complete checks did not find them. */
+  withdrawn?: number
+  /** Offers paused because they could not be verified for 72 hours. */
+  unverified?: number
+  stoppedForTime?: boolean
       autoPublicationEnabled?: boolean
     }
 
@@ -191,7 +196,7 @@ function addSummary(total: AutoPublishSummary, part: AutoPublishSummary) {
 async function autoPublishSource(
   db: SupabaseClient,
   deps: AutoPublishDeps,
-  ctx: { runId: string; leaseOwner: string; source: ScanSource; now: Date },
+  ctx: { runId: string; leaseOwner: string; source: ScanSource; now: Date; lifecycleMonitoring: boolean },
 ): Promise<AutoPublishSummary> {
   const [brand, source] = await Promise.all([
     db.from("national_brands").select("id, name, status, logo_url").eq("id", ctx.source.brand_id).maybeSingle<AutomationBrand>(),
@@ -213,7 +218,28 @@ async function autoPublishSource(
     markdown: null,
     publish: true,
     now: ctx.now,
+    lifecycleMonitoring: ctx.lifecycleMonitoring,
   })
+}
+
+/**
+ * Records one successful source check for lifecycle monitoring. Failed scrapes and changed pages that could not be
+ * extracted carry no check, so they are never recorded and never count toward a withdrawal.
+ */
+async function recordLifecycleCheck(
+  db: SupabaseClient,
+  ctx: { runId: string; leaseOwner: string; sourceId: string; check: LifecycleCheck },
+): Promise<number> {
+  const { data, error } = await db.rpc("national_automation_record_check", {
+    p_run_id: ctx.runId,
+    p_lease_owner: ctx.leaseOwner,
+    p_source_id: ctx.sourceId,
+    p_mode: ctx.check.mode,
+    p_complete: ctx.check.complete,
+    p_offer_keys: ctx.check.offerKeys,
+  })
+  if (error) throw new Error(`national_automation_record_check failed: ${error.message}`)
+  return Array.isArray(data) ? data.filter((row: { action?: string }) => row.action === "paused_withdrawn").length : 0
 }
 
 /**
@@ -338,9 +364,11 @@ async function runScan(
     const autoDeps = settings.data.auto_publication_enabled && !options.reprocess
       ? (overrides.autoPublish ?? supabaseAutoPublishDeps(db, { fetch, resolve: deps.resolve }))
       : null
+    const lifecycleMonitoring = settings.data.auto_expiry_enabled
     const automation = emptySummary()
     const summaries: SourceScanSummary[] = []
     let stoppedForTime = false
+    let withdrawn = 0
     for (const source of (sources.data ?? []) as ScanSource[]) {
       // Sources not reached keep their due time; their leases lapse and the next run picks them up.
       if (options.deadline && Date.now() > options.deadline) {
@@ -356,7 +384,10 @@ async function runScan(
       }
       if (autoDeps && summary.outcome === "recorded" && summary.scanStatus !== "failed") {
         try {
-          addSummary(automation, await autoPublishSource(db, autoDeps, { runId, leaseOwner, source, now: now() }))
+          addSummary(
+            automation,
+            await autoPublishSource(db, autoDeps, { runId, leaseOwner, source, now: now(), lifecycleMonitoring }),
+          )
         } catch (error) {
           automation.failed += 1
           console.error("[national-automation] auto_publish_source_failed", {
@@ -365,13 +396,30 @@ async function runScan(
           })
         }
       }
+      // Recorded after publication so an offer published in this scan is verified by the same check.
+      // Reprocessing re-reads for one candidate only and is not a lifecycle check.
+      if (lifecycleMonitoring && !options.reprocess && summary.outcome === "recorded" && summary.check) {
+        try {
+          withdrawn += await recordLifecycleCheck(db, { runId, leaseOwner, sourceId: source.id, check: summary.check })
+        } catch (error) {
+          console.error("[national-automation] lifecycle_check_failed", {
+            source_id: source.id,
+            message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
+          })
+        }
+      }
     }
 
     let expired = 0
-    if (settings.data.auto_expiry_enabled) {
+    let unverified = 0
+    if (lifecycleMonitoring) {
       const { data, error } = await db.rpc("national_automation_expire_offers", { p_limit: 200 })
       if (error) console.error("[national-automation] expiry_failed", { code: error.code, message: error.message })
       else expired = Array.isArray(data) ? data.length : 0
+      const stale = await db.rpc("national_automation_pause_unverified", { p_limit: 200 })
+      if (stale.error) {
+        console.error("[national-automation] unverified_sweep_failed", { code: stale.error.code, message: stale.error.message })
+      } else unverified = Array.isArray(stale.data) ? stale.data.length : 0
     }
 
     finalStatus = "completed"
@@ -382,6 +430,8 @@ async function runScan(
       sources: summaries,
       automation,
       expired,
+      withdrawn,
+      unverified,
       stoppedForTime,
       autoPublicationEnabled: Boolean(autoDeps),
     }

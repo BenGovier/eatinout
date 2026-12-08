@@ -113,7 +113,7 @@ export function deriveDealLabel(extracted: Extracted): string | null {
  */
 export function buildOfferPayload(
   extracted: Extracted,
-  ctx: { pageUrl: string; now: Date },
+  ctx: { pageUrl: string; now: Date; lifecycleMonitoring?: boolean },
 ): { offer: OfferPayload; destination: DestinationPayload; blockers: string[] } {
   const blockers: string[] = []
   const title = extracted.title.trim()
@@ -126,12 +126,13 @@ export function buildOfferPayload(
   const terms = termsParts.length > 0 ? [...new Set(termsParts)].join("\n\n") : null
   if (terms && terms.length > 5000) blockers.push("terms_too_long")
 
-  // Automatic publication needs a verified, current, unchanged expiry. Anything else stays in the Approval Queue
-  // with its reasons; manual approval can still publish it.
-  blockers.push(...assessDates(extracted, ctx.now).blockers)
+  // Without lifecycle monitoring, automatic publication needs a verified, current, unchanged expiry. With it, dates
+  // are optional; known expired offers are always held back. Held-back offers stay in the Approval Queue.
+  const dates = assessDates(extracted, ctx.now, { lifecycleMonitoring: ctx.lifecycleMonitoring })
+  blockers.push(...dates.blockers)
 
   const confirmedStart = extracted.starts_on ? londonInstant(extracted.starts_on, "00:00:00") : null
-  const endsAt = extracted.ends_on ? londonInstant(extracted.ends_on, "23:59:59") : null
+  const endsAt = dates.effectiveEndsOn ? londonInstant(dates.effectiveEndsOn, "23:59:59") : null
   const method = extracted.redemption_method
   const needsLink = method === "link" || method === "link_and_code"
   // The official offer page is itself the place to redeem when the page says "redeem online" without its own link.
@@ -173,13 +174,18 @@ export async function autoPublishPending(
     markdown: string | null
     publish: boolean
     now: Date
+    lifecycleMonitoring?: boolean
   },
 ): Promise<AutoPublishSummary> {
   const summary = emptySummary()
   const pending = await deps.listPending(ctx.source.id)
   for (const candidate of pending) {
     try {
-      const { offer, destination, blockers } = buildOfferPayload(candidate.extracted, { pageUrl: ctx.pageUrl, now: ctx.now })
+      const { offer, destination, blockers } = buildOfferPayload(candidate.extracted, {
+        pageUrl: ctx.pageUrl,
+        now: ctx.now,
+        lifecycleMonitoring: ctx.lifecycleMonitoring,
+      })
       if (candidate.matched_offer_id) blockers.unshift("possible_manual_duplicate")
 
       // Artwork is prepared even when the offer is held back, so the administrator sees it in the Approval Queue.

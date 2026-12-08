@@ -50,8 +50,8 @@ const SWITCHES: Array<{ key: SwitchKey; title: string; description: string }> = 
   { key: "manual_scanning_enabled", title: "Manual scanning", description: "Allow administrators to start a scan of enabled sources." },
   { key: "scheduled_scanning_enabled", title: "Scheduled scanning", description: "Scan enabled sources automatically at their set frequency." },
   { key: "ai_extraction_enabled", title: "AI extraction", description: "Use OpenAI to turn scanned pages into offer candidates for review." },
-  { key: "auto_publication_enabled", title: "Automatic publication", description: "Publish approved candidates without a further manual step." },
-  { key: "auto_expiry_enabled", title: "Automatic expiry management", description: "Pause automated offers that disappear from their source or pass their end date. Manual offers are never touched." },
+  { key: "auto_publication_enabled", title: "Automatic publication", description: "Publish verified candidates without a further manual step. Requires lifecycle monitoring." },
+  { key: "auto_expiry_enabled", title: "Lifecycle monitoring", description: "Check live automated offers daily. Pause them when they pass a known end date, when two complete checks in a row no longer find them, or when they cannot be verified for 72 hours. Failed scans never count as a withdrawal. Manual offers are never touched." },
   { key: "daily_summary_enabled", title: "Daily summary emails", description: "Email administrators a daily summary of scans, candidates and spend." },
 ]
 

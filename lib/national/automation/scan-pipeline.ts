@@ -112,7 +112,19 @@ export type SourceScanSummary = {
   sourceScanId?: string | null
   /** Reprocessing only: the fresh extraction of the requested promotion, or null when the page no longer shows it. */
   reprocessMatch?: RecordExtractionInput["candidates"][number] | null
+  /**
+   * Lifecycle evidence from a successful scan. Absent for failed scrapes and changed pages that could not be
+   * extracted, so those are never treated as a withdrawal.
+   */
+  check?: LifecycleCheck
 }
+
+/**
+ * `unchanged`: the page matches the last successful extraction, so every offer keeps its previous presence state.
+ * `extracted`: a fresh extraction; `offerKeys` are the promotions it found. `complete` is false when the main page
+ * was cut short for the token budget, in which case absent offers are not counted as missing.
+ */
+export type LifecycleCheck = { mode: "unchanged" | "extracted"; complete: boolean; offerKeys: string[] }
 
 /**
  * Reprocessing one existing candidate. For a pending candidate whose content changed, the fresh version is held back
@@ -277,6 +289,7 @@ export async function scanSource(
       candidates?: RecordExtractionInput["candidates"]
     },
     reprocessMatch?: RecordExtractionInput["candidates"][number] | null,
+    check?: LifecycleCheck,
   ): Promise<SourceScanSummary> => {
     const res = await store.recordExtraction({
       runId,
@@ -299,6 +312,7 @@ export async function scanSource(
       unsettledUsageIds: unsettled,
       sourceScanId: res.sourceScanId,
       ...(input.reprocess ? { reprocessMatch: reprocessMatch ?? null } : {}),
+      ...(check ? { check } : {}),
     }
   }
   const fail = (errorCode: string, httpStatus: number | null = null, errorMessage: string | null = null) =>
@@ -394,7 +408,7 @@ export async function scanSource(
       contentHash: fingerprint,
       evidenceExcerpt: excerpt,
       extractionStatus: "not_needed",
-    })
+    }, undefined, { mode: "unchanged", complete: true, offerKeys: [] })
   }
 
   const changedButNotExtracted = (errorCode: string, extractionStatus: "failed" | "skipped") =>
@@ -507,5 +521,11 @@ export async function scanSource(
       candidates: holdBack ? candidates.filter((candidate) => candidate !== match) : candidates,
     },
     match,
+    {
+      mode: "extracted",
+      // The main page leads the extraction content, so it was read in full only if the content starts with all of it.
+      complete: pageContent.startsWith(scraped.markdown) && parsed.candidates.length <= 25,
+      offerKeys: candidates.map((candidate) => candidate.offer_key),
+    },
   )
 }

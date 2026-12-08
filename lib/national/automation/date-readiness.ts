@@ -1,8 +1,10 @@
 /**
  * Promotion date and terms readiness for automated offers. Pure and safe to import in client components.
  *
- * Until automated lifecycle monitoring is operational, only an offer with a verified expiry date can be published
- * automatically. Missing information is never treated as evidence that a promotion is open-ended.
+ * Start and end dates are optional. Dates are used when the source states them and are never invented. Until
+ * lifecycle monitoring is switched on, only an offer with a verified expiry can be published automatically; once it
+ * is on, missing dates no longer block publication, because withdrawn or unverifiable offers are paused instead.
+ * Known expired offers are always blocked.
  */
 
 /** How a candidate's linked terms were handled during extraction. Absent on candidates extracted before Phase 3A. */
@@ -36,6 +38,8 @@ export type DateAssessment = {
   /** Promotion start stated by the source, or null when the source does not state one. */
   startsOn: string | null
   endsOn: string | null
+  /** The expiry to publish with: the extracted one, or a preserved previously verified one. Never invented. */
+  effectiveEndsOn: string | null
   /** A previously verified date kept for reference when the latest extraction omitted or changed it. */
   previousEndsOn: string | null
   previousStartsOn: string | null
@@ -93,16 +97,22 @@ export function hasExpired(endsOn: string, now: Date): boolean {
  * publication. Only a verified expiry that is unchanged from any previous verification, and still in the future,
  * passes.
  */
-export function assessDates(fields: DateFields, now: Date): DateAssessment {
+export function assessDates(
+  fields: DateFields,
+  now: Date,
+  options: { lifecycleMonitoring?: boolean } = {},
+): DateAssessment {
+  const monitored = options.lifecycleMonitoring === true
   const startsOn = isoDate(fields.starts_on)
   const endsOn = isoDate(fields.ends_on)
   const previousEndsOn = isoDate(fields.previous_ends_on)
   const previousStartsOn = isoDate(fields.previous_starts_on)
   const blockers: string[] = []
-  const result = (status: DateStatus): DateAssessment => ({
+  const result = (status: DateStatus, effectiveEndsOn: string | null = endsOn): DateAssessment => ({
     status,
     startsOn,
     endsOn,
+    effectiveEndsOn,
     previousEndsOn: previousEndsOn && previousEndsOn !== endsOn ? previousEndsOn : null,
     previousStartsOn: previousStartsOn && previousStartsOn !== startsOn ? previousStartsOn : null,
     blockers: [...new Set(blockers)],
@@ -120,26 +130,33 @@ export function assessDates(fields: DateFields, now: Date): DateAssessment {
       return result("expired")
     }
     if (previousEndsOn && previousEndsOn !== endsOn) {
-      blockers.push("expiry_changed")
+      // A fresh, explicit expiry replaces the old one once the offer is monitored; before that it needs review.
+      if (!monitored) blockers.push("expiry_changed")
       return result("changed")
     }
     return result("verified")
   }
 
+  // Terms that could not be read in full are a terms-capture problem, not a date one, so they still block.
   if (fields.terms_truncated) blockers.push("terms_truncated")
+  if (fields.terms_status === "unavailable") blockers.push("terms_page_unavailable")
+
   if (previousEndsOn) {
-    blockers.push("expiry_reconfirmation_required")
-    return result("reconfirmation_required")
+    // A previously verified expiry is preserved rather than discarded when the latest page omits it.
+    if (hasExpired(previousEndsOn, now)) {
+      blockers.push("expired")
+      return result("expired", previousEndsOn)
+    }
+    if (!monitored) blockers.push("expiry_reconfirmation_required")
+    return result("reconfirmation_required", monitored ? previousEndsOn : null)
   }
-  if (fields.terms_status === "unavailable") {
-    blockers.push("terms_page_unavailable")
-    return result("terms_unavailable")
-  }
-  if (fields.terms_status === "unmatched") blockers.push("terms_page_unmatched")
+  if (fields.terms_status === "unavailable") return result("terms_unavailable")
+  if (fields.terms_status === "unmatched" && !monitored) blockers.push("terms_page_unmatched")
   if (fields.open_ended) {
-    blockers.push("open_ended_requires_monitoring")
+    if (!monitored) blockers.push("open_ended_requires_monitoring")
     return result("open_ended")
   }
-  blockers.push("expiry_not_established")
+  // Dates are optional: the offer is published without one and lifecycle monitoring pauses it when withdrawn.
+  if (!monitored) blockers.push("expiry_not_established")
   return result("not_established")
 }
