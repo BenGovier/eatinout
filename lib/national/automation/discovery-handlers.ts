@@ -1,0 +1,410 @@
+import type { NextRequest } from "next/server"
+import { z } from "zod"
+import {
+  authorise,
+  defaultDb,
+  isMissingTable,
+  json,
+  migrationRequired,
+  readJson,
+  writeAudit,
+  type AutomationDeps,
+} from "./handlers"
+import { runManualScan, type ManualScanResult } from "./discovery"
+import { automationMasterSwitchOn } from "./jobs"
+import { providerConfig } from "./provider-config"
+
+const UUID = z.string().uuid()
+const CANDIDATE_COLUMNS =
+  "id, brand_id, source_id, source_scan_id, offer_key, content_hash, candidate_kind, matched_offer_id, extracted, evidence, review_status, reviewed_by, reviewed_at, review_note, resulting_offer_id, created_at"
+const REVIEW_STATUSES = ["pending", "approved", "rejected", "superseded"] as const
+
+function monthStartIso(now: Date) {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString()
+}
+
+// ---------------------------------------------------------------------------------------------- overview
+
+export async function handleDiscoveryOverview(req: NextRequest, deps: AutomationDeps = {}) {
+  const auth = await authorise(req)
+  if ("response" in auth) return auth.response
+  const db = await (deps.getDb ?? defaultDb)()
+  const now = (deps.now ?? (() => new Date()))()
+  const config = providerConfig()
+
+  const [pending, sources, lastRun, usage] = await Promise.all([
+    db.from("national_offer_candidates").select("id", { count: "exact", head: true }).eq("review_status", "pending"),
+    db.from("national_offer_sources").select("id, status, verified_at, last_scan_at, consecutive_failures"),
+    db
+      .from("national_scan_runs")
+      .select("id, trigger_type, status, started_at, finished_at, sources_total, sources_done, sources_failed, error_code")
+      .order("started_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    db
+      .from("national_api_usage")
+      .select("provider, status, estimated_cost_pence, actual_cost_pence")
+      .gte("created_at", monthStartIso(now)),
+  ])
+  for (const res of [pending, sources, lastRun, usage]) {
+    if (isMissingTable(res.error)) return migrationRequired()
+  }
+  if (pending.error || sources.error || usage.error) return json({ success: false, message: "Failed to load overview" }, 500)
+
+  const sourceRows = (sources.data ?? []) as { status: string; verified_at: string | null; consecutive_failures: number }[]
+  let spentPence = 0
+  let heldPence = 0
+  for (const row of (usage.data ?? []) as { status: string; estimated_cost_pence: number; actual_cost_pence: number | null }[]) {
+    if (row.status === "committed") spentPence += row.actual_cost_pence ?? 0
+    else if (row.status !== "released") heldPence += row.estimated_cost_pence ?? 0
+  }
+  return json({
+    success: true,
+    overview: {
+      pendingCandidates: pending.count ?? 0,
+      sources: {
+        total: sourceRows.length,
+        scannable: sourceRows.filter((s) => s.status === "active" && s.verified_at).length,
+        failing: sourceRows.filter((s) => s.consecutive_failures > 0).length,
+      },
+      lastRun: lastRun.data ?? null,
+      spend: { spentPence, heldPence },
+      readiness: {
+        masterSwitch: automationMasterSwitchOn(),
+        firecrawlConfigured: Boolean(config.firecrawlApiKey),
+        openaiConfigured: Boolean(config.openaiApiKey),
+      },
+    },
+  })
+}
+
+// ---------------------------------------------------------------------------------------------- scan now
+
+const scanBody = z.object({ source_id: UUID.optional() }).strict()
+
+const SCAN_STATUS_HTTP: Record<ManualScanResult["status"], { status: number; message: string }> = {
+  completed: { status: 200, message: "Scan finished" },
+  nothing_due: { status: 200, message: "No sources are due for a scan" },
+  disabled: { status: 409, message: "Scanning is switched off" },
+  already_running: { status: 409, message: "A scan is already running" },
+  not_configured: { status: 409, message: "Automation settings are not installed" },
+  source_not_eligible: { status: 409, message: "This source is not active and verified" },
+  source_busy: { status: 409, message: "This source is being scanned already" },
+  lease_lost: { status: 409, message: "The scan was interrupted; try again" },
+}
+
+export async function handleScanNow(req: NextRequest, deps: AutomationDeps = {}) {
+  const auth = await authorise(req)
+  if ("response" in auth) return auth.response
+  const parsed = scanBody.safeParse((await readJson(req)) ?? {})
+  if (!parsed.success) return json({ success: false, message: "Invalid scan request" }, 400)
+  const db = await (deps.getDb ?? defaultDb)()
+
+  let result: ManualScanResult
+  try {
+    result = await runManualScan(db, auth.adminId, { sourceId: parsed.data.source_id })
+  } catch (error) {
+    if (isMissingTable(error as { message?: string })) return migrationRequired()
+    console.error("[national-automation] manual scan failed:", (error as Error).message)
+    return json({ success: false, message: "Scan failed unexpectedly" }, 500)
+  }
+  await writeAudit(db, {
+    adminId: auth.adminId,
+    action: "automation.scan_started",
+    entityType: parsed.data.source_id ? "national_offer_source" : "national_scan_run",
+    entityId: parsed.data.source_id ?? result.runId ?? "none",
+    changedFields: [],
+    before: null,
+    after: { status: result.status, run_id: result.runId },
+  })
+  const mapped = SCAN_STATUS_HTTP[result.status]
+  const sources =
+    "sources" in result
+      ? result.sources.map((s) => ({
+          source_id: s.sourceId,
+          scan_status: s.scanStatus,
+          extraction_status: s.extractionStatus,
+          error_code: s.errorCode,
+          candidates_new: s.candidatesNew,
+          candidates_changed: s.candidatesChanged,
+          candidates_duplicate: s.candidatesDuplicate,
+          billing_unconfirmed: s.unsettledUsageIds.length > 0,
+        }))
+      : []
+  return json(
+    { success: mapped.status === 200, status: result.status, message: mapped.message, run_id: result.runId, sources },
+    mapped.status,
+  )
+}
+
+// ---------------------------------------------------------------------------------------------- history
+
+export async function handleScanHistory(req: NextRequest, deps: AutomationDeps = {}) {
+  const auth = await authorise(req)
+  if ("response" in auth) return auth.response
+  const db = await (deps.getDb ?? defaultDb)()
+  const sourceId = req.nextUrl.searchParams.get("source_id")
+  if (sourceId !== null && !UUID.safeParse(sourceId).success) return json({ success: false, message: "Invalid source" }, 400)
+
+  let scans = db
+    .from("national_source_scans")
+    .select(
+      "id, run_id, source_id, status, extraction_status, http_status, error_code, candidates_new, candidates_changed, candidates_duplicate, started_at, finished_at, source:national_offer_sources(id, url, label, brand:national_brands(id, name))",
+    )
+    .order("started_at", { ascending: false })
+    .limit(100)
+  if (sourceId) scans = scans.eq("source_id", sourceId)
+
+  const [runs, scanRows] = await Promise.all([
+    db
+      .from("national_scan_runs")
+      .select("id, trigger_type, status, requested_by, started_at, finished_at, sources_total, sources_done, sources_failed, error_code")
+      .order("started_at", { ascending: false })
+      .limit(30),
+    scans,
+  ])
+  if (isMissingTable(runs.error) || isMissingTable(scanRows.error)) return migrationRequired()
+  if (runs.error || scanRows.error) return json({ success: false, message: "Failed to load scan history" }, 500)
+  return json({ success: true, runs: runs.data ?? [], scans: scanRows.data ?? [] })
+}
+
+// ---------------------------------------------------------------------------------------------- candidates
+
+export async function handleListCandidates(req: NextRequest, deps: AutomationDeps = {}) {
+  const auth = await authorise(req)
+  if ("response" in auth) return auth.response
+  const params = req.nextUrl.searchParams
+  const status = params.get("status") ?? "pending"
+  if (!(REVIEW_STATUSES as readonly string[]).includes(status)) return json({ success: false, message: "Invalid status" }, 400)
+  const brandId = params.get("brand_id")
+  if (brandId !== null && !/^[A-Za-z0-9_-]{1,64}$/.test(brandId)) return json({ success: false, message: "Invalid brand" }, 400)
+
+  const db = await (deps.getDb ?? defaultDb)()
+  let query = db
+    .from("national_offer_candidates")
+    .select(`${CANDIDATE_COLUMNS}, brand:national_brands(id, name, slug), source:national_offer_sources(id, url, label)`)
+    .eq("review_status", status)
+    .order("created_at", { ascending: false })
+    .limit(200)
+  if (brandId) query = query.eq("brand_id", brandId)
+  const { data, error } = await query
+  if (isMissingTable(error)) return migrationRequired()
+  if (error) return json({ success: false, message: "Failed to load candidates" }, 500)
+  return json({ success: true, candidates: data ?? [] })
+}
+
+export async function handleGetCandidate(req: NextRequest, id: string, deps: AutomationDeps = {}) {
+  const auth = await authorise(req)
+  if ("response" in auth) return auth.response
+  if (!UUID.safeParse(id).success) return json({ success: false, message: "Candidate not found" }, 404)
+  const db = await (deps.getDb ?? defaultDb)()
+
+  const { data, error } = await db
+    .from("national_offer_candidates")
+    .select(
+      `${CANDIDATE_COLUMNS}, brand:national_brands(id, name, slug, status), source:national_offer_sources(id, url, label, allowed_host), scan:national_source_scans(id, started_at, evidence_excerpt)`,
+    )
+    .eq("id", id)
+    .maybeSingle()
+  if (isMissingTable(error)) return migrationRequired()
+  if (error) return json({ success: false, message: "Failed to load candidate" }, 500)
+  if (!data) return json({ success: false, message: "Candidate not found" }, 404)
+
+  const candidate = data as { brand_id: string; offer_key: string; matched_offer_id: string | null }
+  const [existing, images] = await Promise.all([
+    db
+      .from("national_offers")
+      .select("id, title, status, origin, deal_label, description, terms, starts_at, ends_at")
+      .eq("brand_id", candidate.brand_id)
+      .or(
+        candidate.matched_offer_id
+          ? `offer_key.eq.${candidate.offer_key},id.eq.${candidate.matched_offer_id}`
+          : `offer_key.eq.${candidate.offer_key}`,
+      )
+      .limit(5),
+    db
+      .from("national_offers")
+      .select("offer_image_url")
+      .eq("brand_id", candidate.brand_id)
+      .not("offer_image_url", "is", null)
+      .limit(50),
+  ])
+  const imageOptions = [...new Set(((images.data ?? []) as { offer_image_url: string }[]).map((r) => r.offer_image_url))]
+  return json({ success: true, candidate: data, related_offers: existing.data ?? [], image_options: imageOptions })
+}
+
+// ---------------------------------------------------------------------------------------------- review
+
+const optionalText = (max: number) => z.string().trim().max(max).nullable().optional()
+const isoDate = z
+  .string()
+  .refine((v) => !Number.isNaN(Date.parse(v)), "Invalid date")
+  .nullable()
+  .optional()
+
+const approveBody = z
+  .object({
+    review_key: UUID,
+    expected_content_hash: z.string().regex(/^[a-f0-9]{64}$/),
+    offer: z
+      .object({
+        title: z.string().trim().min(3).max(200),
+        deal_label: optionalText(120),
+        description: optionalText(2000),
+        terms: optionalText(5000),
+        starts_at: isoDate,
+        ends_at: isoDate,
+        redemption_method: z.enum(["link", "code", "link_and_code"]),
+        offer_image_url: z.string().url().max(2048).nullable().optional(),
+      })
+      .strict(),
+    destination: z
+      .object({
+        destination_url: z.string().url().max(2048).nullable().optional(),
+        voucher_code: optionalText(100),
+        tracking_reference: optionalText(200),
+      })
+      .strict()
+      .nullable(),
+    replace_destination: z.boolean().default(false),
+    note: optionalText(1000),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const { starts_at, ends_at } = value.offer
+    if (starts_at && ends_at && Date.parse(ends_at) <= Date.parse(starts_at)) {
+      ctx.addIssue({ code: "custom", path: ["offer", "ends_at"], message: "End must be after start" })
+    }
+    const dest = value.destination
+    const method = value.offer.redemption_method
+    if (dest) {
+      if (dest.destination_url && !/^https:\/\//i.test(dest.destination_url)) {
+        ctx.addIssue({ code: "custom", path: ["destination", "destination_url"], message: "Must be an https link" })
+      }
+      if ((method === "link" || method === "link_and_code") && !dest.destination_url) {
+        ctx.addIssue({ code: "custom", path: ["destination", "destination_url"], message: "A link is required" })
+      }
+      if ((method === "code" || method === "link_and_code") && !dest.voucher_code) {
+        ctx.addIssue({ code: "custom", path: ["destination", "voucher_code"], message: "A voucher code is required" })
+      }
+    }
+  })
+
+const APPROVE_RESULT_HTTP: Record<string, { status: number; message: string }> = {
+  approved: { status: 200, message: "Saved as a draft offer" },
+  already_applied: { status: 200, message: "Already approved" },
+  not_found: { status: 404, message: "Candidate not found" },
+  stale: { status: 409, message: "This candidate changed or was reviewed already. Reload it." },
+  superseded: { status: 409, message: "A newer version of this candidate exists" },
+  review_key_conflict: { status: 409, message: "This review was already used for another action. Reload and try again." },
+  offer_not_draft: { status: 409, message: "The matching offer is already live, paused or archived, so it was not changed" },
+  destination_protected: { status: 409, message: "This would replace existing redemption details. Confirm replacement to continue." },
+  brand_unavailable: { status: 409, message: "The brand is missing or archived" },
+  invalid_image: { status: 422, message: "Choose an image already used by this brand" },
+}
+
+function approveResponse(result: string, offerId: string | null, created: boolean) {
+  const mapped = APPROVE_RESULT_HTTP[result] ?? { status: 422, message: `Approval refused: ${result.replace(/_/g, " ")}` }
+  return json({ success: mapped.status === 200, result, message: mapped.message, offer_id: offerId, offer_created: created }, mapped.status)
+}
+
+export async function handleApproveCandidate(req: NextRequest, id: string, deps: AutomationDeps = {}) {
+  const auth = await authorise(req)
+  if ("response" in auth) return auth.response
+  if (!UUID.safeParse(id).success) return json({ success: false, message: "Candidate not found" }, 404)
+  const parsed = approveBody.safeParse(await readJson(req))
+  if (!parsed.success) {
+    const errors: Record<string, string> = {}
+    for (const issue of parsed.error.issues) errors[issue.path.join(".")] ??= issue.message
+    return json({ success: false, message: "Check the highlighted fields", errors }, 400)
+  }
+  const body = parsed.data
+  const db = await (deps.getDb ?? defaultDb)()
+
+  const { data, error } = await db.rpc("national_approve_candidate", {
+    p_candidate_id: id,
+    p_admin_id: auth.adminId,
+    p_review_key: body.review_key,
+    p_expected_content_hash: body.expected_content_hash,
+    p_offer: {
+      title: body.offer.title,
+      deal_label: body.offer.deal_label ?? null,
+      description: body.offer.description ?? null,
+      terms: body.offer.terms ?? null,
+      starts_at: body.offer.starts_at ?? null,
+      ends_at: body.offer.ends_at ?? null,
+      redemption_method: body.offer.redemption_method,
+      offer_image_url: body.offer.offer_image_url ?? null,
+    },
+    p_destination: body.destination
+      ? {
+          destination_url: body.destination.destination_url ?? null,
+          voucher_code: body.destination.voucher_code ?? null,
+          tracking_reference: body.destination.tracking_reference ?? null,
+        }
+      : null,
+    p_replace_destination: body.replace_destination,
+    p_note: body.note ?? null,
+  })
+  if (isMissingTable(error)) return migrationRequired()
+  if (error) {
+    console.error("[national-automation] approve failed:", error.message)
+    return json({ success: false, message: "Approval failed; nothing was saved" }, 500)
+  }
+  const row = (Array.isArray(data) ? data[0] : data) as { result: string; offer_id: string | null; offer_created: boolean } | null
+  if (!row) return json({ success: false, message: "Approval failed; nothing was saved" }, 500)
+  if (row.result === "approved") {
+    await writeAudit(db, {
+      adminId: auth.adminId,
+      action: "automation.candidate_approved",
+      entityType: "national_offer_candidate",
+      entityId: id,
+      changedFields: ["review_status"],
+      before: { review_status: "pending" },
+      after: { review_status: "approved", offer_id: row.offer_id, offer_created: row.offer_created },
+    })
+  }
+  return approveResponse(row.result, row.offer_id, row.offer_created)
+}
+
+const rejectBody = z.object({ review_key: UUID, note: optionalText(1000) }).strict()
+
+const REJECT_RESULT_HTTP: Record<string, { status: number; message: string }> = {
+  rejected: { status: 200, message: "Candidate rejected" },
+  already_applied: { status: 200, message: "Already rejected" },
+  not_found: { status: 404, message: "Candidate not found" },
+  not_pending: { status: 409, message: "This candidate was reviewed already" },
+  review_key_conflict: { status: 409, message: "This review was already used for another action. Reload and try again." },
+}
+
+export async function handleRejectCandidate(req: NextRequest, id: string, deps: AutomationDeps = {}) {
+  const auth = await authorise(req)
+  if ("response" in auth) return auth.response
+  if (!UUID.safeParse(id).success) return json({ success: false, message: "Candidate not found" }, 404)
+  const parsed = rejectBody.safeParse(await readJson(req))
+  if (!parsed.success) return json({ success: false, message: "Invalid rejection" }, 400)
+  const db = await (deps.getDb ?? defaultDb)()
+
+  const { data, error } = await db.rpc("national_reject_candidate", {
+    p_candidate_id: id,
+    p_admin_id: auth.adminId,
+    p_review_key: parsed.data.review_key,
+    p_note: parsed.data.note ?? null,
+  })
+  if (isMissingTable(error)) return migrationRequired()
+  if (error) return json({ success: false, message: "Rejection failed" }, 500)
+  const result = String(Array.isArray(data) ? data[0] : data)
+  if (result === "rejected") {
+    await writeAudit(db, {
+      adminId: auth.adminId,
+      action: "automation.candidate_rejected",
+      entityType: "national_offer_candidate",
+      entityId: id,
+      changedFields: ["review_status"],
+      before: { review_status: "pending" },
+      after: { review_status: "rejected" },
+    })
+  }
+  const mapped = REJECT_RESULT_HTTP[result] ?? { status: 409, message: `Rejection refused: ${result.replace(/_/g, " ")}` }
+  return json({ success: mapped.status === 200, result, message: mapped.message }, mapped.status)
+}

@@ -21,23 +21,23 @@ const NO_STORE_HEADERS = { "Cache-Control": "private, no-store, max-age=0" }
 const UNIQUE_VIOLATION = "23505"
 const CHECK_VIOLATION = "23514"
 
-function json(body: unknown, status = 200) {
+export function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: NO_STORE_HEADERS })
 }
 
-async function defaultDb(): Promise<SupabaseClient> {
+export async function defaultDb(): Promise<SupabaseClient> {
   const mod = await import("@/lib/supabase/admin")
   return mod.default as SupabaseClient
 }
 
 type PgError = { code?: string; message?: string } | null
 
-function isMissingTable(error: PgError) {
+export function isMissingTable(error: PgError) {
   if (!error) return false
   return error.code === "42P01" || error.code === "PGRST205" || /does not exist|schema cache/i.test(error.message ?? "")
 }
 
-const migrationRequired = () =>
+export const migrationRequired = () =>
   json(
     {
       success: false,
@@ -48,7 +48,7 @@ const migrationRequired = () =>
   )
 
 /** Server-side admin check, identical in behaviour to the existing national routes. */
-async function authorise(req: NextRequest): Promise<{ adminId: string } | { response: NextResponse }> {
+export async function authorise(req: NextRequest): Promise<{ adminId: string } | { response: NextResponse }> {
   const check = await verifyAdminToken(req)
   if (!check.success || !check.userId) {
     const forbidden = check.message === "Unauthorized - Not an admin"
@@ -59,7 +59,7 @@ async function authorise(req: NextRequest): Promise<{ adminId: string } | { resp
   return { adminId: String(check.userId) }
 }
 
-async function readJson(req: NextRequest): Promise<unknown> {
+export async function readJson(req: NextRequest): Promise<unknown> {
   try {
     return await req.json()
   } catch {
@@ -80,7 +80,7 @@ function sourceSummary(source: Partial<OfferSource>) {
   }
 }
 
-async function writeAudit(
+export async function writeAudit(
   db: SupabaseClient,
   entry: {
     adminId: string
