@@ -23,36 +23,9 @@ export type DiscoveredImage = {
   order: number
 }
 
-export type ImageHostPolicy = { allowedHost: string; imageHosts: readonly string[] }
+import { imageHostAllowed, type ImageHostPolicy } from "./image-hosts"
 
-const HOSTNAME = /^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/
-
-function cleanHost(value: string) {
-  return value.trim().toLowerCase().replace(/\.$/, "")
-}
-
-/**
- * Validates an administrator-entered list of image hosts: exact hostnames only. No wildcards, schemes, ports, paths
- * or IP literals, so a verified CDN host can never widen to a whole domain or a private address.
- */
-export function normaliseImageHosts(input: unknown): { ok: true; hosts: string[] } | { ok: false } {
-  if (input === null || input === undefined) return { ok: true, hosts: [] }
-  if (!Array.isArray(input) || input.length > 5) return { ok: false }
-  const hosts = new Set<string>()
-  for (const raw of input) {
-    if (typeof raw !== "string") return { ok: false }
-    const host = cleanHost(raw)
-    if (!HOSTNAME.test(host) || /^\d+(\.\d+){3}$/.test(host) || host === "localhost") return { ok: false }
-    hosts.add(host)
-  }
-  return { ok: true, hosts: [...hosts] }
-}
-
-/** Exactly the source's approved host, or one of its explicitly verified image hosts. Never a parent or subdomain. */
-export function imageHostAllowed(host: string, policy: ImageHostPolicy): boolean {
-  const clean = cleanHost(host)
-  return clean === cleanHost(policy.allowedHost) || policy.imageHosts.some((candidate) => cleanHost(candidate) === clean)
-}
+export { imageHostAllowed, normaliseImageHosts, type ImageHostPolicy } from "./image-hosts"
 
 const GENERIC_PATH =
   /(^|[\/_.-])(icons?|sprites?|logos?|favicons?|pixel|spacer|badges?|avatars?|placeholder|loader|loading|spinner|payment|visa|mastercard|amex|paypal|apple-?pay|google-?pay|app-?store|google-?play|play-?store|social|facebook|instagram|twitter|tiktok|youtube|linkedin|pinterest|arrow|chevron|close|menu|hamburger|search|cart|basket|flag|qr)([\/_.-]|$)/i

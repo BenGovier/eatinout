@@ -357,3 +357,42 @@ export async function handleUpdateSettings(req: NextRequest, deps: AutomationDep
 
   return json({ success: true, settings: saved, changed_fields: changed })
 }
+
+const OBSERVATION_COLUMNS =
+  "id, offer_key, image_url, page_url, method, basis, heading, image_id, first_seen_at, last_seen_at, content_changed_at, superseded_at"
+
+/** Admin provenance view: every official image matched to a promotion on this source, newest first. */
+export async function handleListSourceImages(req: NextRequest, id: string, deps: AutomationDeps = {}) {
+  const auth = await authorise(req)
+  if ("response" in auth) return auth.response
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ success: false, message: "Source not found" }, 404)
+
+  const db = await (deps.getDb ?? defaultDb)()
+  const { data, error } = await db
+    .from("national_offer_image_observations")
+    .select(OBSERVATION_COLUMNS)
+    .eq("source_id", id)
+    .order("last_seen_at", { ascending: false })
+    .limit(100)
+  if (error) return dbFailure(req, "national_offer_image_observations", error)
+
+  const rows = (data ?? []) as unknown as ({ offer_key: string } & Record<string, unknown>)[]
+  const keys = [...new Set(rows.map((row) => row.offer_key))]
+  const titles = new Map<string, string>()
+  if (keys.length > 0) {
+    const { data: offers, error: offerError } = await db
+      .from("national_offers")
+      .select("offer_key, title")
+      .eq("source_id", id)
+      .in("offer_key", keys)
+    if (offerError) return dbFailure(req, "national_offers", offerError)
+    for (const offer of (offers ?? []) as { offer_key: string; title: string | null }[]) {
+      if (offer.title) titles.set(offer.offer_key, offer.title)
+    }
+  }
+
+  return json({
+    success: true,
+    observations: rows.map(({ offer_key, ...row }) => ({ ...row, offer_title: titles.get(offer_key) ?? null })),
+  })
+}

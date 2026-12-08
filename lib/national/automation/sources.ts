@@ -1,4 +1,5 @@
 import { normaliseSourceUrl } from "./source-url"
+import { MAX_IMAGE_HOSTS, normaliseImageHosts } from "./image-hosts"
 
 export const SOURCE_TYPES = ["official_page", "affiliate_feed"] as const
 export type SourceType = (typeof SOURCE_TYPES)[number]
@@ -16,7 +17,7 @@ export const MAX_NOTE_LENGTH = 1000
 export const MIN_VERIFICATION_NOTE_LENGTH = 10
 
 export const SOURCE_COLUMNS =
-  "id, brand_id, source_type, url, allowed_host, label, status, permission_verified, terms_verified, verification_note, verified_by, verified_at, scan_frequency_hours, next_scan_at, last_scan_at, last_success_at, consecutive_failures, last_error_code, discovered_offer_count, created_at, updated_at"
+  "id, brand_id, source_type, url, allowed_host, label, status, permission_verified, terms_verified, verification_note, verified_by, verified_at, scan_frequency_hours, next_scan_at, last_scan_at, last_success_at, consecutive_failures, last_error_code, discovered_offer_count, image_reuse_authorised, image_hosts, created_at, updated_at"
 
 export type OfferSource = {
   id: string
@@ -38,6 +39,8 @@ export type OfferSource = {
   consecutive_failures: number
   last_error_code: string | null
   discovered_offer_count: number | null
+  image_reuse_authorised: boolean
+  image_hosts: string[]
   created_at: string
   updated_at: string
 }
@@ -121,6 +124,7 @@ export type SourceChange =
   | { action: "verify"; changes: Partial<OfferSource>; auditAction: "source.verification_updated" }
   | { action: "set_status"; changes: Partial<OfferSource>; auditAction: "source.status_changed" }
   | { action: "update"; changes: Partial<OfferSource>; auditAction: "source.updated" }
+  | { action: "image_policy"; changes: Partial<OfferSource>; auditAction: "source.image_policy_updated" }
 
 /**
  * Turns a PATCH body into the column changes for one source. Verification and activation rules live
@@ -189,6 +193,29 @@ export function planSourceChange(
     if (Object.keys(errors).length) return { ok: false, status: 422, errors }
     if (!Object.keys(changes).length) return { ok: false, status: 422, errors: { form: "Nothing to update" } }
     return { ok: true, plan: { action: "update", changes, auditAction: "source.updated" } }
+  }
+
+  if (input.action === "image_policy") {
+    const changes: Partial<OfferSource> = {}
+    if ("image_reuse_authorised" in input) {
+      if (typeof input.image_reuse_authorised !== "boolean") errors.image_reuse_authorised = "Must be yes or no"
+      else changes.image_reuse_authorised = input.image_reuse_authorised
+    }
+    if ("image_hosts" in input) {
+      const hosts = normaliseImageHosts(input.image_hosts)
+      if (!hosts.ok) errors.image_hosts = `Enter up to ${MAX_IMAGE_HOSTS} exact hostnames, such as images.example.com`
+      else changes.image_hosts = hosts.hosts.filter((host) => host !== current.allowed_host)
+    }
+    for (const key of Object.keys(input)) {
+      if (!["action", "image_reuse_authorised", "image_hosts"].includes(key)) errors[key] = "This field cannot be changed"
+    }
+    const reuse = changes.image_reuse_authorised ?? current.image_reuse_authorised
+    if (reuse && changes.image_reuse_authorised === true && (!current.permission_verified || !current.verified_at)) {
+      errors.image_reuse_authorised = "Record source permission before authorising image reuse"
+    }
+    if (Object.keys(errors).length) return { ok: false, status: 422, errors }
+    if (!Object.keys(changes).length) return { ok: false, status: 422, errors: { form: "Nothing to update" } }
+    return { ok: true, plan: { action: "image_policy", changes, auditAction: "source.image_policy_updated" } }
   }
 
   return { ok: false, status: 400, errors: { action: "Unknown action" } }

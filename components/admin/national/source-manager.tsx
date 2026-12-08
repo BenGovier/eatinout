@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react"
 import Link from "next/link"
 import useSWR from "swr"
-import { AlertCircle, Loader2, Pause, Play, Plus, ScanSearch, ShieldCheck } from "lucide-react"
+import { AlertCircle, ImageIcon, Loader2, Pause, Play, Plus, ScanSearch, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -382,14 +382,216 @@ function VerifyDialog({ source, onClose, onSaved }: { source: SourceRow | null; 
   )
 }
 
+type ImageObservation = {
+  id: string
+  image_url: string
+  page_url: string
+  method: "card" | "hero" | "og_image"
+  basis: string
+  heading: string | null
+  offer_title: string | null
+  image_id: string | null
+  first_seen_at: string
+  last_seen_at: string
+  content_changed_at: string | null
+  superseded_at: string | null
+}
+
+const METHOD_LABEL: Record<ImageObservation["method"], string> = {
+  card: "Promotion card",
+  hero: "Page hero",
+  og_image: "Page share image",
+}
+
+function observationStatus(observation: ImageObservation, reuseAuthorised: boolean) {
+  if (observation.superseded_at) return { label: "Replaced", variant: "secondary" as const }
+  if (observation.image_id) return { label: "In use", variant: "default" as const }
+  if (!reuseAuthorised) return { label: "Not authorised", variant: "outline" as const }
+  return { label: "Awaiting copy", variant: "outline" as const }
+}
+
+function ImagePolicyDialog({ source, onClose, onSaved }: { source: SourceRow | null; onClose: () => void; onSaved: () => void }) {
+  const [hosts, setHosts] = useState("")
+  const [reuse, setReuse] = useState(false)
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [loadedFor, setLoadedFor] = useState<string | null>(null)
+  const { data, error: loadError, isLoading } = useSWR<{ observations: ImageObservation[] }>(
+    source ? `/api/admin/national/sources/${source.id}/images` : null,
+    fetcher,
+  )
+
+  if (source && loadedFor !== source.id) {
+    setLoadedFor(source.id)
+    setHosts((source.image_hosts ?? []).join("\n"))
+    setReuse(source.image_reuse_authorised)
+    setErrors({})
+    setError(null)
+  }
+
+  const permissionRecorded = Boolean(source?.permission_verified && source?.verified_at)
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!source) return
+    setSaving(true)
+    setErrors({})
+    setError(null)
+    try {
+      await request(`/api/admin/national/sources/${source.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "image_policy",
+          image_reuse_authorised: reuse,
+          image_hosts: hosts
+            .split(/[\s,]+/)
+            .map((host) => host.trim())
+            .filter(Boolean),
+        }),
+      })
+      onSaved()
+      onClose()
+    } catch (err) {
+      if (err instanceof ApiError && err.errors) setErrors(err.errors)
+      setError(err instanceof Error ? err.message : "Failed to save image settings")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const observations = data?.observations ?? []
+
+  return (
+    <Dialog
+      open={Boolean(source)}
+      onOpenChange={(open) => {
+        if (!open) {
+          setLoadedFor(null)
+          onClose()
+        }
+      }}
+    >
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+        <form onSubmit={submit} className="flex flex-col gap-5">
+          <DialogHeader>
+            <DialogTitle>Official images</DialogTitle>
+            <DialogDescription className="break-all">{source?.url}</DialogDescription>
+          </DialogHeader>
+
+          <div className="flex items-start gap-3">
+            <Checkbox
+              id="image-reuse"
+              checked={reuse}
+              disabled={!permissionRecorded && !reuse}
+              onCheckedChange={(value) => setReuse(value === true)}
+            />
+            <Label htmlFor="image-reuse" className="flex flex-col items-start gap-1 font-normal leading-relaxed">
+              <span className="font-medium">Promotional images may be reused</span>
+              <span className="text-muted-foreground">
+                {permissionRecorded
+                  ? "Matched images are copied and kept up to date on every scan. Without this, images are recorded for provenance only."
+                  : "Record source permission first."}
+              </span>
+            </Label>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="image-hosts">Approved image hosts</Label>
+            <Textarea
+              id="image-hosts"
+              rows={3}
+              value={hosts}
+              onChange={(event) => setHosts(event.target.value)}
+              placeholder={"images.example.com\ncdn.example.com"}
+              aria-invalid={Boolean(errors.image_hosts)}
+              aria-describedby="image-hosts-help image-hosts-error"
+            />
+            <p id="image-hosts-help" className="text-sm text-muted-foreground">
+              {`One exact hostname per line, up to 5. ${source?.allowed_host ?? "The page host"} is always allowed. No wildcards.`}
+            </p>
+            <FieldError id="image-hosts-error" message={errors.image_hosts} />
+          </div>
+
+          <section aria-labelledby="image-provenance" className="flex flex-col gap-3">
+            <h3 id="image-provenance" className="text-sm font-medium">
+              Discovered images
+            </h3>
+            {isLoading ? (
+              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                Loading
+              </p>
+            ) : loadError ? (
+              <p role="alert" className="text-sm text-destructive">
+                {loadError instanceof Error ? loadError.message : "Could not load discovered images"}
+              </p>
+            ) : observations.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No images have been matched to promotions on this page yet.</p>
+            ) : (
+              <ul className="flex flex-col divide-y divide-border rounded-md border border-border">
+                {observations.map((observation) => {
+                  const status = observationStatus(observation, Boolean(source?.image_reuse_authorised))
+                  return (
+                    <li key={observation.id} className="flex flex-col gap-1.5 p-3 text-sm">
+                      <div className="flex items-start justify-between gap-3">
+                        <span className="font-medium text-pretty">
+                          {observation.offer_title ?? observation.heading ?? "Untitled promotion"}
+                        </span>
+                        <Badge variant={status.variant}>{status.label}</Badge>
+                      </div>
+                      <a
+                        href={observation.image_url}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="break-all text-muted-foreground underline underline-offset-4"
+                      >
+                        {observation.image_url}
+                      </a>
+                      <p className="text-muted-foreground">
+                        {`${METHOD_LABEL[observation.method]} · first seen ${formatDateTime(observation.first_seen_at)} · last seen ${formatDateTime(observation.last_seen_at)}`}
+                        {observation.content_changed_at
+                          ? ` · artwork changed ${formatDateTime(observation.content_changed_at)}`
+                          : ""}
+                      </p>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
+
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+              Save image settings
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 function SourceActions({
   source,
   onVerify,
+  onImages,
   onChanged,
   layout = "column",
 }: {
   source: SourceRow
   onVerify: () => void
+  onImages: () => void
   onChanged: (message: string | null) => void
   layout?: "column" | "row"
 }) {
@@ -454,6 +656,10 @@ function SourceActions({
         <ShieldCheck className="size-4" aria-hidden="true" />
         Verify
       </Button>
+      <Button variant="outline" size="sm" onClick={onImages}>
+        <ImageIcon className="size-4" aria-hidden="true" />
+        Images
+      </Button>
       {source.status === "active" ? (
         <Button variant="outline" size="sm" disabled={busy} onClick={() => setStatus("paused")}>
           <Pause className="size-4" aria-hidden="true" />
@@ -479,6 +685,7 @@ export function SourceManager() {
   const brands = useSWR<{ brands: Brand[] }>("/api/admin/national/brands", fetcher)
   const [adding, setAdding] = useState(false)
   const [verifying, setVerifying] = useState<SourceRow | null>(null)
+  const [imaging, setImaging] = useState<SourceRow | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
   const error = sources.error as ApiError | undefined
@@ -561,6 +768,8 @@ export function SourceManager() {
                         {source.permission_verified ? "Permission: yes" : "Permission: no"}
                         <br />
                         {source.terms_verified ? "Terms: reviewed" : "Terms: not reviewed"}
+                        <br />
+                        {source.image_reuse_authorised ? "Images: authorised" : "Images: not authorised"}
                       </dd>
                     </div>
                     <div className="flex flex-col gap-0.5">
@@ -588,6 +797,7 @@ export function SourceManager() {
                     source={source}
                     layout="row"
                     onVerify={() => setVerifying(source)}
+                    onImages={() => setImaging(source)}
                     onChanged={(message) => {
                       setActionError(message)
                       sources.mutate()
@@ -640,6 +850,11 @@ export function SourceManager() {
                         <span className={source.terms_verified ? "text-foreground" : "text-muted-foreground"}>
                           {source.terms_verified ? "Terms: reviewed" : "Terms: not reviewed"}
                         </span>
+                        <span className={source.image_reuse_authorised ? "text-foreground" : "text-muted-foreground"}>
+                          {source.image_reuse_authorised
+                            ? `Images: authorised${source.image_hosts?.length ? ` (+${source.image_hosts.length} hosts)` : ""}`
+                            : "Images: not authorised"}
+                        </span>
                       </div>
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-sm">
@@ -667,6 +882,7 @@ export function SourceManager() {
                       <SourceActions
                         source={source}
                         onVerify={() => setVerifying(source)}
+                        onImages={() => setImaging(source)}
                         onChanged={(message) => {
                           setActionError(message)
                           sources.mutate()
@@ -690,6 +906,7 @@ export function SourceManager() {
         onCreated={() => sources.mutate()}
       />
       <VerifyDialog source={verifying} onClose={() => setVerifying(null)} onSaved={() => sources.mutate()} />
+      <ImagePolicyDialog source={imaging} onClose={() => setImaging(null)} onSaved={() => sources.mutate()} />
     </div>
   )
 }
