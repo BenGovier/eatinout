@@ -374,7 +374,17 @@ function VerifyDialog({ source, onClose, onSaved }: { source: SourceRow | null; 
   )
 }
 
-function SourceActions({ source, onVerify, onChanged }: { source: SourceRow; onVerify: () => void; onChanged: (message: string | null) => void }) {
+function SourceActions({
+  source,
+  onVerify,
+  onChanged,
+  layout = "column",
+}: {
+  source: SourceRow
+  onVerify: () => void
+  onChanged: (message: string | null) => void
+  layout?: "column" | "row"
+}) {
   const [busy, setBusy] = useState(false)
   const verified = source.permission_verified && source.terms_verified
 
@@ -417,7 +427,11 @@ function SourceActions({ source, onVerify, onChanged }: { source: SourceRow; onV
   const scannable = source.status === "active" && Boolean(source.verified_at)
 
   return (
-    <div className="flex flex-col items-stretch gap-1.5">
+    <div
+      className={
+        layout === "row" ? "grid grid-cols-3 gap-2" : "flex flex-col items-stretch gap-1.5"
+      }
+    >
       <Button
         variant="outline"
         size="sm"
@@ -509,6 +523,69 @@ export function SourceManager() {
               </p>
             </div>
           ) : (
+            <>
+            <ul className="flex flex-col divide-y divide-border md:hidden" aria-label="Sources">
+              {rows.map((source) => (
+                <li key={source.id} className="flex flex-col gap-3 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="font-medium text-foreground">{source.brand?.name ?? source.brand_id}</span>
+                      <a
+                        href={source.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="truncate text-sm text-muted-foreground underline-offset-4 hover:underline"
+                      >
+                        {source.label ? `${source.label} · ${source.allowed_host}` : source.url}
+                      </a>
+                    </div>
+                    <Badge className="shrink-0" variant={source.status === "active" ? "default" : "outline"}>
+                      {STATUS_LABEL[source.status]}
+                    </Badge>
+                  </div>
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                    <div className="flex flex-col gap-0.5">
+                      <dt className="text-xs text-muted-foreground">Verification</dt>
+                      <dd className="text-foreground">
+                        {source.permission_verified ? "Permission: yes" : "Permission: no"}
+                        <br />
+                        {source.terms_verified ? "Terms: reviewed" : "Terms: not reviewed"}
+                      </dd>
+                    </div>
+                    <div className="flex flex-col gap-0.5">
+                      <dt className="text-xs text-muted-foreground">Health</dt>
+                      <dd className="flex flex-col items-start gap-1">
+                        <Badge variant={HEALTH_VARIANT[source.health]}>{HEALTH_LABEL[source.health]}</Badge>
+                        {source.consecutive_failures > 0 ? (
+                          <span className="text-xs text-muted-foreground">
+                            {source.consecutive_failures} consecutive{" "}
+                            {source.consecutive_failures === 1 ? "failure" : "failures"}
+                          </span>
+                        ) : null}
+                      </dd>
+                    </div>
+                    <div className="col-span-2 flex flex-col gap-0.5">
+                      <dt className="text-xs text-muted-foreground">Scanning</dt>
+                      <dd className="text-foreground">
+                        {frequencyLabel(source.scan_frequency_hours)} · Last success:{" "}
+                        {formatDateTime(source.last_success_at)} · Offers found:{" "}
+                        {source.discovered_offer_count ?? "—"}
+                      </dd>
+                    </div>
+                  </dl>
+                  <SourceActions
+                    source={source}
+                    layout="row"
+                    onVerify={() => setVerifying(source)}
+                    onChanged={(message) => {
+                      setActionError(message)
+                      sources.mutate()
+                    }}
+                  />
+                </li>
+              ))}
+            </ul>
+            <div className="hidden md:block">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -589,6 +666,8 @@ export function SourceManager() {
                 ))}
               </TableBody>
             </Table>
+            </div>
+            </>
           )}
         </CardContent>
       </Card>

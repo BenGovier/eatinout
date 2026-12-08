@@ -636,6 +636,38 @@ export function ApprovalQueue() {
           ) : candidates.length === 0 ? (
             <p className="p-6 text-sm text-muted-foreground">No {status} candidates.</p>
           ) : (
+            <>
+            <ul className="flex flex-col divide-y divide-border md:hidden" aria-label="Candidates">
+              {candidates.map((c) => (
+                <li key={c.id} className="flex flex-col gap-3 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <span className="font-medium text-foreground">{c.brand?.name ?? c.brand_id}</span>
+                      <span className="text-pretty text-sm leading-relaxed text-foreground">
+                        {text(c.extracted.title) || "Untitled"}
+                      </span>
+                    </div>
+                    <Badge
+                      className="shrink-0"
+                      variant={c.candidate_kind === "new" ? "default" : "secondary"}
+                    >
+                      {KIND_LABEL[c.candidate_kind]}
+                    </Badge>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-sm text-muted-foreground">
+                      Found {new Date(c.created_at).toLocaleDateString("en-GB")}
+                    </span>
+                    {c.review_status === "pending" ? (
+                      <Button size="sm" variant="outline" onClick={() => setReviewing(c.id)}>
+                        Review
+                      </Button>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="hidden md:block">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -668,6 +700,8 @@ export function ApprovalQueue() {
                 ))}
               </TableBody>
             </Table>
+            </div>
+            </>
           )}
         </CardContent>
       </Card>
