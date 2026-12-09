@@ -26,6 +26,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { LogoUploadField } from "@/components/admin/national/logo-upload-field"
 import { MainImageManager } from "@/components/admin/national/main-image-manager"
+import { DeleteMerchantCard } from "@/components/admin/national/delete-merchant-card"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -908,6 +909,7 @@ export default function AdminNationalBrandDetailPage() {
               setNotice(nextNotice)
             }}
           />
+          <DeleteMerchantCard key={`${brand.id}:${brand.status}`} brandId={brand.id} brandName={brand.name} />
         </div>
       </div>
     </div>

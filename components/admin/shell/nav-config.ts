@@ -64,6 +64,7 @@ export const adminNavGroups: AdminNavGroup[] = [
   {
     label: "National Offers",
     items: [
+      { title: "Review", href: "/admin/national/review", icon: Inbox },
       { title: "Brands", href: "/admin/national/brands", icon: Building2 },
       { title: "Performance", href: "/admin/national/performance", icon: ChartLine },
       { title: "Sources", href: "/admin/national/sources", icon: Globe },
