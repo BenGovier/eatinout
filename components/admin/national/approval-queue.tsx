@@ -298,21 +298,6 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
     .map(([field, value]) => [field, evidenceText(value)] as const)
     .filter((entry): entry is readonly [string, string] => Boolean(entry[1]))
 
-  async function publish(offerId: string): Promise<string[]> {
-    try {
-      await request(`/api/admin/national/brands/${candidate.brand_id}/offers/${offerId}/publication`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "publish" }),
-      })
-      return []
-    } catch (err) {
-      const apiError = err as ApiError
-      const missing = apiError.readiness?.checks.filter((check) => !check.ok).map((check) => check.reason ?? check.label) ?? []
-      return missing.length > 0 ? missing.map((reason) => `Not published: ${reason}`) : [`Not published: ${apiError.message}`]
-    }
-  }
-
   async function approve(event: FormEvent) {
     event.preventDefault()
     await approveFlow(false)
@@ -344,6 +329,7 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
             : null,
           replace_destination: replaceDestination,
           note: note || null,
+          publish: andPublish,
         }),
       })
       const offerId = approved.offer_id
@@ -351,20 +337,14 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
         onDone()
         return
       }
-      // The draft is already saved at this point; later steps report problems instead of undoing it.
-      const problems: string[] = []
-      const publishProblems = andPublish ? await publish(offerId) : []
-      problems.push(...publishProblems)
-      setOutcome({
-        offerId,
-        published: andPublish && publishProblems.length === 0,
-        problems,
-      })
+      // Approve and publish is one server transaction: reaching here with andPublish means the offer is live.
+      setOutcome({ offerId, published: andPublish, problems: [] })
     } catch (err) {
-      const apiError = err as ApiError
+      const apiError = err as ApiError & { missing?: { reason: string }[] }
       if (apiError.result === "offer_not_draft") setLiveConflict(true)
       setErrors(apiError.errors ?? {})
-      setFormError(apiError.message)
+      const missing = apiError.missing?.map((problem) => problem.reason) ?? []
+      setFormError(missing.length > 0 ? `${apiError.message} Missing: ${missing.join("; ")}` : apiError.message)
     } finally {
       setBusy(null)
     }

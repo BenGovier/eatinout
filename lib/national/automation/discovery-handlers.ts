@@ -468,6 +468,7 @@ const approveBody = z
       .nullable(),
     replace_destination: z.boolean().default(false),
     note: optionalText(1000),
+    publish: z.boolean().default(false),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -492,7 +493,9 @@ const approveBody = z
 
 const APPROVE_RESULT_HTTP: Record<string, { status: number; message: string }> = {
   approved: { status: 200, message: "Saved as a draft offer" },
+  published: { status: 200, message: "Approved and published" },
   already_applied: { status: 200, message: "Already approved" },
+  not_ready: { status: 422, message: "Not published. Nothing was saved; the candidate is still pending." },
   not_found: { status: 404, message: "Candidate not found" },
   stale: { status: 409, message: "This candidate changed or was reviewed already. Reload it." },
   superseded: { status: 409, message: "A newer version of this candidate exists" },
@@ -506,9 +509,34 @@ const APPROVE_RESULT_HTTP: Record<string, { status: number; message: string }> =
   offer_expired: { status: 422, message: "This offer's expiry date has already passed" },
 }
 
-function approveResponse(result: string, offerId: string | null, created: boolean) {
+export type PublicationProblem = { key: string; field?: string; reason: string }
+
+function approveResponse(result: string, offerId: string | null, created: boolean, problems: PublicationProblem[] = []) {
   const mapped = APPROVE_RESULT_HTTP[result] ?? { status: 422, message: `Approval refused: ${result.replace(/_/g, " ")}` }
-  return json({ success: mapped.status === 200, result, message: mapped.message, offer_id: offerId, offer_created: created }, mapped.status)
+  const errors: Record<string, string> = {}
+  for (const problem of problems) if (problem.field) errors[problem.field] ??= problem.reason
+  return json(
+    {
+      success: mapped.status === 200,
+      result,
+      message: mapped.message,
+      offer_id: offerId,
+      offer_created: created,
+      ...(problems.length ? { missing: problems, errors } : {}),
+    },
+    mapped.status,
+  )
+}
+
+function readProblems(value: unknown): PublicationProblem[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null)
+    .map((p) => ({
+      key: String(p.key ?? "unknown"),
+      field: typeof p.field === "string" ? p.field : undefined,
+      reason: String(p.reason ?? "Not ready"),
+    }))
 }
 
 export async function handleApproveCandidate(req: NextRequest, id: string, deps: AutomationDeps = {}) {
@@ -539,7 +567,8 @@ export async function handleApproveCandidate(req: NextRequest, id: string, deps:
   const startsAt = body.offer.starts_at ?? now.toISOString()
   const db = await (deps.getDb ?? defaultDb)()
 
-  const { data, error } = await db.rpc("national_approve_candidate", {
+  const rpcName = body.publish ? "national_approve_and_publish_candidate" : "national_approve_candidate"
+  const { data, error } = await db.rpc(rpcName, {
     p_candidate_id: id,
     p_admin_id: auth.adminId,
     p_review_key: body.review_key,
@@ -565,11 +594,19 @@ export async function handleApproveCandidate(req: NextRequest, id: string, deps:
     p_note: body.note ?? null,
   })
   if (error) {
-    return dbFailure(req, "rpc national_approve_candidate", error, { unexpectedMessage: "Approval failed; nothing was saved" })
+    if (body.publish && (error.code === "PGRST202" || error.code === "42883")) {
+      return json(
+        { success: false, result: "unavailable", message: "Approve and publish is not installed yet. Nothing was saved." },
+        503,
+      )
+    }
+    return dbFailure(req, `rpc ${rpcName}`, error, { unexpectedMessage: "Approval failed; nothing was saved" })
   }
-  const row = (Array.isArray(data) ? data[0] : data) as { result: string; offer_id: string | null; offer_created: boolean } | null
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | { result: string; offer_id: string | null; offer_created: boolean; problems?: unknown }
+    | null
   if (!row) return json({ success: false, message: "Approval failed; nothing was saved" }, 500)
-  if (row.result === "approved") {
+  if (row.result === "approved" || row.result === "published") {
     await writeAudit(db, {
       adminId: auth.adminId,
       action: "automation.candidate_approved",
@@ -577,10 +614,15 @@ export async function handleApproveCandidate(req: NextRequest, id: string, deps:
       entityId: id,
       changedFields: ["review_status"],
       before: { review_status: "pending" },
-      after: { review_status: "approved", offer_id: row.offer_id, offer_created: row.offer_created },
+      after: {
+        review_status: "approved",
+        offer_id: row.offer_id,
+        offer_created: row.offer_created,
+        published: row.result === "published",
+      },
     })
   }
-  return approveResponse(row.result, row.offer_id, row.offer_created)
+  return approveResponse(row.result, row.offer_id, row.offer_created, readProblems(row.problems))
 }
 
 /** How an administrator closed a candidate for an offer that is already live. The live offer itself is never changed here. */

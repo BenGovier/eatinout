@@ -4,7 +4,7 @@ import jwt from "jsonwebtoken"
 import AsignupPage from "./asignup/page"
 import AsignupLayout from "./asignup/layout"
 
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key"
+const JWT_SECRET = process.env.JWT_SECRET as string
 
 const ROLE_DESTINATIONS: Record<string, string> = {
   user: "/restaurants",

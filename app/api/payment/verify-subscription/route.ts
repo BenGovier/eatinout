@@ -6,7 +6,7 @@ import supabaseAdmin from "@/lib/supabase/admin";
 import { activateSubscription } from "@/lib/activate-subscription";
 import { startTrialFromSetupIntent } from "@/lib/start-trial";
 
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key";
+const JWT_SECRET = process.env.JWT_SECRET as string;
 
 export async function POST(request: Request) {
   try {

@@ -6,7 +6,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import sendEmail from "@/lib/sendEmail";
 import AccountDeletionRequestEmail from "@/utils/email-templates/AccountDeletionRequestEmail";
 
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key";
+const JWT_SECRET = process.env.JWT_SECRET as string;
 
 export async function POST() {
   try {

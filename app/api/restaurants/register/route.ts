@@ -12,7 +12,7 @@ import { DEFAULT_MAP_CENTER_LAT_LNG } from "@/lib/constants";
 import { getStorageFileName } from "@/lib/storage-url";
 
 dotenv.config();
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key";
+const JWT_SECRET = process.env.JWT_SECRET as string;
 
 /** Accept JSON numbers or numeric strings from the client. */
 function parseCoord(v: unknown): number | null {

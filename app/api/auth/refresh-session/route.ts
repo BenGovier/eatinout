@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import jwt from "jsonwebtoken";
 import supabaseAdmin from "@/lib/supabase/admin";
 
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key";
+const JWT_SECRET = process.env.JWT_SECRET as string;
 
 // Re-issues the auth_token cookie with fresh subscriptionStatus/isTrialing
 // claims, read directly from the DB. Called right after checkout completes

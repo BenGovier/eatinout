@@ -10,7 +10,7 @@ import sendEmail from "@/lib/sendEmail";
 import { RateLimiterMemory } from "rate-limiter-flexible";
 dotenv.config();
 
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key";
+const JWT_SECRET = process.env.JWT_SECRET as string;
 // Rate limiter: 10 attempts per minute per IP
 const rateLimiter = new RateLimiterMemory({
   points: 5,

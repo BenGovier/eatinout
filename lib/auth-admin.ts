@@ -1,43 +1,52 @@
-import jwt from "jsonwebtoken"
-import dotenv from "dotenv"
+import jwt, { type JwtPayload } from "jsonwebtoken"
 
-dotenv.config()
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key"
+type CookieReader = { cookies: { get(name: string): { value: string } | undefined } }
 
-export async function verifyAdminToken(req) {
+export type AdminAuthResult =
+  | { success: true; userId: string; role: "admin"; message?: undefined }
+  | { success: false; message: string; userId?: undefined; role?: undefined }
+
+/** The signing secret, or null when it is missing or too short to be safe. There is deliberately no fallback. */
+export function getJwtSecret(): string | null {
+  const secret = process.env.JWT_SECRET
+  return typeof secret === "string" && secret.length >= 16 ? secret : null
+}
+
+export async function verifyAdminToken(req: CookieReader): Promise<AdminAuthResult> {
   try {
-    // Get the token from the cookies
-    const token = req.cookies.get("auth_token")?.value
+    const secret = getJwtSecret()
+    if (!secret) {
+      console.error("Admin auth unavailable: JWT_SECRET is not configured")
+      return { success: false, message: "Unauthorized - Authentication unavailable" }
+    }
 
+    const token = req.cookies.get("auth_token")?.value
     if (!token) {
       return { success: false, message: "Unauthorized - No token" }
     }
 
-    // Verify the token
+    let decoded: string | JwtPayload
     try {
-      const decoded = jwt.verify(token, JWT_SECRET)
-
-      // Check if user is an admin
-      if (decoded.role !== "admin") {
-        return { success: false, message: "Unauthorized - Not an admin" }
-      }
-
-      return {
-        success: true,
-        userId: decoded.userId,
-        role: decoded.role,
-      }
-    } catch (error) {
-      console.error("Token verification error:", error)
+      decoded = jwt.verify(token, secret)
+    } catch {
       return { success: false, message: "Unauthorized - Invalid token" }
     }
+
+    if (typeof decoded !== "object" || decoded === null || decoded.role !== "admin") {
+      return { success: false, message: "Unauthorized - Not an admin" }
+    }
+    const userId = decoded.userId
+    if ((typeof userId !== "string" && typeof userId !== "number") || String(userId).length === 0) {
+      return { success: false, message: "Unauthorized - Invalid token" }
+    }
+
+    return { success: true, userId: String(userId), role: "admin" }
   } catch (error) {
-    console.error("Auth verification error:", error)
+    console.error("Auth verification error:", error instanceof Error ? error.message : "unknown")
     return { success: false, message: "An error occurred" }
   }
 }
 
-export async function verifyAdminAuth(req) {
+export async function verifyAdminAuth(req: CookieReader) {
   return await verifyAdminToken(req)
 }
-
