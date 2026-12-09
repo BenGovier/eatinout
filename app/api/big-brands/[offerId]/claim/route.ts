@@ -2,6 +2,7 @@ import { cookies } from "next/headers"
 import { NextResponse } from "next/server"
 import jwt from "jsonwebtoken"
 import { OFFER_ID_PATTERN, hasText, isOfferLive } from "@/lib/national/public-offer-rules"
+import { VISITOR_COOKIE, recordMerchantEvent } from "@/lib/national/merchant-events"
 
 export const dynamic = "force-dynamic"
 
@@ -20,7 +21,6 @@ type OfferRow = {
   brand_id: string
   title: string | null
   deal_label: string | null
-  offer_image_url: string | null
   starts_at: string | null
   ends_at: string | null
   redemption_method: string | null
@@ -83,13 +83,11 @@ export async function POST(_request: Request, { params }: { params: Promise<{ of
 
     const { data: offer, error: offerError } = await supabaseAdmin
       .from("national_offers")
-      .select("id, brand_id, title, deal_label, offer_image_url, starts_at, ends_at, redemption_method")
+      .select("id, brand_id, title, deal_label, starts_at, ends_at, redemption_method")
       .eq("id", offerId)
       .eq("publication_status", "published")
       .lte("starts_at", nowIso)
       .or(`ends_at.is.null,ends_at.gt."${nowIso}"`)
-      .not("offer_image_url", "is", null)
-      .neq("offer_image_url", "")
       .maybeSingle<OfferRow>()
 
     if (offerError) {
@@ -97,22 +95,23 @@ export async function POST(_request: Request, { params }: { params: Promise<{ of
       return unavailable()
     }
     if (!offer || !isOfferLive(offer, nowDate.getTime())) return notClaimable()
-    if (!hasText(offer.title) || !hasText(offer.deal_label) || !hasText(offer.offer_image_url)) return notClaimable()
+    if (!hasText(offer.title) || !hasText(offer.deal_label)) return notClaimable()
     if (!isRedemptionMethod(offer.redemption_method)) return notClaimable()
     const method = offer.redemption_method
 
     const { data: brand, error: brandError } = await supabaseAdmin
       .from("national_brands")
-      .select("id, logo_url")
+      .select("id")
       .eq("id", offer.brand_id)
       .eq("status", "active")
-      .maybeSingle<{ id: string; logo_url: string | null }>()
+      .maybeSingle<{ id: string }>()
 
     if (brandError) {
       console.error("[big-brands/claim] Brand lookup failed:", brandError.message)
       return unavailable()
     }
-    if (!brand || !hasText(brand.logo_url)) return notClaimable()
+    // Imagery never decides whether an offer can be claimed; the merchant only has to be active.
+    if (!brand) return notClaimable()
 
     const { data: destination, error: destinationError } = await supabaseAdmin
       .from("national_offer_destinations")
@@ -139,6 +138,14 @@ export async function POST(_request: Request, { params }: { params: Promise<{ of
       console.error("[big-brands/claim] Recording claim failed:", claimError.message)
       return respond(500, { error: "We couldn't complete your claim. Please try again." })
     }
+
+    await recordMerchantEvent({
+      type: "offer_claim",
+      brandId: brand.id,
+      offerId: offer.id,
+      userId: user.id,
+      visitorId: cookieStore.get(VISITOR_COOKIE)?.value,
+    })
 
     return respond(200, {
       redemption_method: method,
