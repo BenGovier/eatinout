@@ -1,0 +1,220 @@
+import { publicImageUrl } from "@/lib/national/public-offer"
+import { hasText, isOfferLive } from "@/lib/national/public-offer-rules"
+
+export const MERCHANT_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+export const HOMEPAGE_HEADLINE_LIMIT = 2
+
+const BRAND_LOOKUP_LIMIT = 500
+const OFFER_LOOKUP_LIMIT = 5000
+
+// Explicit public-safe columns only. Destinations, voucher codes, tracking and admin fields are never selected.
+const BRAND_BASE_COLUMNS = "id, name, slug, description, logo_url"
+const BRAND_IMAGE_COLUMNS = "main_image_url, main_image_small_url"
+const OFFER_COLUMNS = "id, brand_id, title, deal_label, description, terms, starts_at, ends_at"
+
+type BrandRow = {
+  id: string
+  name: string
+  slug: string | null
+  description: string | null
+  logo_url: string | null
+  main_image_url?: string | null
+  main_image_small_url?: string | null
+}
+
+type OfferRow = {
+  id: string
+  brand_id: string
+  title: string | null
+  deal_label: string | null
+  description: string | null
+  terms: string | null
+  starts_at: string | null
+  ends_at: string | null
+}
+
+export type PublicMerchantOffer = {
+  id: string
+  title: string
+  deal_label: string
+  description: string | null
+  terms: string | null
+  /** Shown only when the offer has a confirmed end date; undated offers have none. */
+  ends_at: string | null
+}
+
+export type PublicMerchantSummary = {
+  id: string
+  name: string
+  slug: string
+  logo_url: string | null
+  main_image_url: string | null
+  live_offer_count: number
+  headline_offers: Pick<PublicMerchantOffer, "id" | "title" | "deal_label">[]
+}
+
+export type PublicMerchant = {
+  id: string
+  name: string
+  slug: string
+  description: string | null
+  logo_url: string | null
+  main_image_url: string | null
+  offers: PublicMerchantOffer[]
+}
+
+export class MerchantDataError extends Error {}
+
+type AdminClient = (typeof import("@/lib/supabase/admin"))["supabaseAdmin"]
+
+async function getClient(): Promise<AdminClient> {
+  // Imported lazily because the shared admin client throws while loading when credentials are missing.
+  const { supabaseAdmin } = await import("@/lib/supabase/admin")
+  return supabaseAdmin
+}
+
+const UNDEFINED_COLUMN = "42703"
+
+/**
+ * Selects brands including the main image columns, falling back to the base columns when the merchant pages
+ * migration has not been applied yet, so pages keep working (without main images) during rollout.
+ */
+async function selectBrands(
+  client: AdminClient,
+  filter: (query: any) => any,
+): Promise<BrandRow[]> {
+  const withImages = await filter(
+    client.from("national_brands").select(`${BRAND_BASE_COLUMNS}, ${BRAND_IMAGE_COLUMNS}`).eq("status", "active"),
+  )
+  if (!withImages.error) return (withImages.data ?? []) as BrandRow[]
+  if (withImages.error.code !== UNDEFINED_COLUMN) throw new MerchantDataError(withImages.error.message)
+
+  const base = await filter(client.from("national_brands").select(BRAND_BASE_COLUMNS).eq("status", "active"))
+  if (base.error) throw new MerchantDataError(base.error.message)
+  return (base.data ?? []) as BrandRow[]
+}
+
+async function selectLiveOffers(client: AdminClient, brandIds: string[], nowIso: string): Promise<OfferRow[]> {
+  if (brandIds.length === 0) return []
+  const { data, error } = await client
+    .from("national_offers")
+    .select(OFFER_COLUMNS)
+    .eq("publication_status", "published")
+    .in("brand_id", brandIds)
+    .lte("starts_at", nowIso)
+    .or(`ends_at.is.null,ends_at.gt."${nowIso}"`)
+    .limit(OFFER_LOOKUP_LIMIT)
+  if (error) throw new MerchantDataError(error.message)
+  return (data ?? []) as OfferRow[]
+}
+
+const collator = new Intl.Collator("en-GB", { sensitivity: "base", numeric: true })
+
+export function compareOffers(a: { title: string; id: string }, b: { title: string; id: string }) {
+  return collator.compare(a.title, b.title) || a.id.localeCompare(b.id)
+}
+
+export function toPublicOffers(rows: OfferRow[], now: number): PublicMerchantOffer[] {
+  return rows
+    .filter((o) => isOfferLive(o, now) && hasText(o.title) && hasText(o.deal_label))
+    .map((o) => ({
+      id: o.id,
+      title: (o.title as string).trim(),
+      deal_label: (o.deal_label as string).trim(),
+      description: hasText(o.description) ? o.description : null,
+      terms: hasText(o.terms) ? o.terms : null,
+      ends_at: hasText(o.ends_at) ? o.ends_at : null,
+    }))
+    .sort(compareOffers)
+}
+
+function brandImage(brand: BrandRow, prefer: "small" | "large") {
+  const small = publicImageUrl(brand.main_image_small_url)
+  const large = publicImageUrl(brand.main_image_url)
+  return prefer === "small" ? small ?? large : large ?? small
+}
+
+function isPublicBrand(brand: BrandRow): brand is BrandRow & { slug: string } {
+  return hasText(brand.name) && hasText(brand.slug) && MERCHANT_SLUG_PATTERN.test(brand.slug)
+}
+
+/** Groups live offers by merchant. Merchants without a live offer are left out; missing imagery never excludes one. */
+export function buildMerchantSummaries(brands: BrandRow[], offers: OfferRow[], now: number): PublicMerchantSummary[] {
+  const offersByBrand = new Map<string, OfferRow[]>()
+  for (const offer of offers) {
+    const list = offersByBrand.get(offer.brand_id)
+    if (list) list.push(offer)
+    else offersByBrand.set(offer.brand_id, [offer])
+  }
+
+  const summaries: PublicMerchantSummary[] = []
+  for (const brand of brands) {
+    if (!isPublicBrand(brand)) continue
+    const live = toPublicOffers(offersByBrand.get(brand.id) ?? [], now)
+    if (live.length === 0) continue
+    summaries.push({
+      id: brand.id,
+      name: brand.name.trim(),
+      slug: brand.slug,
+      logo_url: publicImageUrl(brand.logo_url),
+      main_image_url: brandImage(brand, "small"),
+      live_offer_count: live.length,
+      headline_offers: live
+        .slice(0, HOMEPAGE_HEADLINE_LIMIT)
+        .map(({ id, title, deal_label }) => ({ id, title, deal_label })),
+    })
+  }
+  return summaries.sort((a, b) => collator.compare(a.name, b.name) || a.id.localeCompare(b.id))
+}
+
+export async function listMerchantSummaries(nowDate = new Date()): Promise<PublicMerchantSummary[]> {
+  const client = await getClient()
+  const brands = await selectBrands(client, (q) => q.limit(BRAND_LOOKUP_LIMIT))
+  const offers = await selectLiveOffers(
+    client,
+    brands.filter(isPublicBrand).map((b) => b.id),
+    nowDate.toISOString(),
+  )
+  return buildMerchantSummaries(brands, offers, nowDate.getTime())
+}
+
+/** Returns the merchant with every live offer, or null when no active merchant has the slug. */
+export async function getMerchantBySlug(slug: string, nowDate = new Date()): Promise<PublicMerchant | null> {
+  if (!MERCHANT_SLUG_PATTERN.test(slug)) return null
+  const client = await getClient()
+  const brands = await selectBrands(client, (q) => q.eq("slug", slug).limit(1))
+  const brand = brands[0]
+  if (!brand || !isPublicBrand(brand)) return null
+
+  const offers = await selectLiveOffers(client, [brand.id], nowDate.toISOString())
+  return {
+    id: brand.id,
+    name: brand.name.trim(),
+    slug: brand.slug,
+    description: hasText(brand.description) ? brand.description.trim() : null,
+    logo_url: publicImageUrl(brand.logo_url),
+    main_image_url: brandImage(brand, "large"),
+    offers: toPublicOffers(offers, nowDate.getTime()),
+  }
+}
+
+/** Resolves a legacy offer URL to its merchant slug, whether or not the offer is still live. */
+export async function getMerchantSlugForOffer(offerId: string): Promise<string | null> {
+  const client = await getClient()
+  const { data: offer, error } = await client
+    .from("national_offers")
+    .select("brand_id")
+    .eq("id", offerId)
+    .maybeSingle<{ brand_id: string }>()
+  if (error) throw new MerchantDataError(error.message)
+  if (!offer) return null
+
+  const { data: brand, error: brandError } = await client
+    .from("national_brands")
+    .select("slug")
+    .eq("id", offer.brand_id)
+    .eq("status", "active")
+    .maybeSingle<{ slug: string | null }>()
+  if (brandError) throw new MerchantDataError(brandError.message)
+  return brand && hasText(brand.slug) && MERCHANT_SLUG_PATTERN.test(brand.slug) ? brand.slug : null
+}
