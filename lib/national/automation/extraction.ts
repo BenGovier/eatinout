@@ -31,6 +31,7 @@ export const modelOfferSchema = z
     redemption_method: evidenced(z.enum(["link", "code", "link_and_code", "unknown"])),
     redemption_url: evidenced(z.string().max(2048)),
     open_ended: evidenced(z.boolean()).optional(),
+    availability: evidenced(z.string().max(1000)).optional(),
   })
   .strict()
 
@@ -62,7 +63,7 @@ export const OPENAI_OUTPUT_SCHEMA: Record<string, unknown> = {
         required: [
           "title", "deal_label", "description", "discount_percent", "promotional_price", "voucher_code", "start_date",
           "expiry_date", "terms", "location_restrictions", "eligible_customers", "redemption_method", "redemption_url",
-          "open_ended",
+          "open_ended", "availability",
         ],
         properties: {
           title: evidencedJson(nullable("string")),
@@ -79,6 +80,7 @@ export const OPENAI_OUTPUT_SCHEMA: Record<string, unknown> = {
           redemption_method: evidencedJson({ type: ["string", "null"], enum: ["link", "code", "link_and_code", "unknown", null] }),
           redemption_url: evidencedJson(nullable("string")),
           open_ended: evidencedJson(nullable("boolean")),
+          availability: evidencedJson(nullable("string")),
         },
       },
     },
@@ -106,6 +108,11 @@ export const EXTRACTION_SYSTEM_PROMPT = [
   "followed by linked terms pages, each after a 'Linked terms page:' line naming the link it came from. Use a",
   "terms page only for the promotion that link belongs to, and never take one promotion's terms or dates from",
   "another promotion's terms.",
+  "The page may also be followed by linked promotion pages, each after a 'Linked promotion page:' line. Each is",
+  "the detail page of one promotion on the listing: use it to complete that promotion's own fields, and return the",
+  "promotion once, not once per page.",
+  "availability: recurring days, times or locations the promotion is limited to, as stated (for example",
+  "'Wednesdays only', 'Monday to Friday, 12pm to 5pm' or 'at participating pubs'); otherwise null.",
   "discount_percent only when a percentage discount is stated. promotional_price only when a price is stated,",
   "written as shown (for example £9.99). voucher_code only when a code to enter is shown.",
   "redemption_method: 'code' if a voucher code is needed, 'link' if claimed by booking or ordering online or",
@@ -160,6 +167,20 @@ export type VerifiedCandidate = {
     terms_source_url?: string | null
     /** The promotion's terms page was cut short before it could be read in full. */
     terms_truncated?: boolean
+    /** Recurring availability stated by the source, such as "Wednesdays only" or "12pm to 5pm". */
+    availability?: string | null
+    /** Listing page the promotion was found on. */
+    listing_source_url?: string | null
+    /** Whether the promotion's own detail page was read, could not be read, or was not linked. */
+    detail_status?: "read" | "unavailable" | "not_linked"
+    detail_source_url?: string | null
+    /** Why an assigned detail page was not read: unavailable, over_budget or over_limit. */
+    detail_reason?: string | null
+    detail_truncated?: boolean
+    /** The listing card and the detail page state different values for this promotion. */
+    detail_conflict?: boolean
+    /** Fields whose evidence appears only on the detail page. */
+    detail_fields?: string[]
     /** A previously verified date for the same offer, kept for comparison and display only. */
     previous_starts_on?: string | null
     previous_ends_on?: string | null
@@ -186,35 +207,101 @@ export type VerifyContext = {
   /** Every promotion title on the page, so another promotion's terms sections can be excluded. */
   offerTitles?: string[]
   offerIndex?: number
+  /** Every promotion detail page discovered from the listing, read or not; assigned like terms pages. */
+  promotionPages?: PromotionPage[]
+  /** Promotion detail pages assigned to this promotion. */
+  ownPromotionPages?: PromotionPage[]
 }
 
 const OPEN_ENDED_WORDS = /\b(until further notice|ongoing|no (set |fixed )?(end|expiry|closing) date|no expiry|does not expire|never expires|permanent(ly)?|indefinite(ly)?|all year round)\b/
 
-/** The offer page plus only this promotion's sections of its own terms pages. */
-function withOwnTerms(ctx: VerifyContext): { ctx: VerifyContext; termsStatus: TermsStatus; termsUrl: string | null; truncated: boolean } {
+type DetailInfo = {
+  status: "read" | "unavailable" | "not_linked"
+  url: string | null
+  reason: PromotionPage["reason"] | null
+  truncated: boolean
+  /** Listing card text for this promotion, used to spot disagreements with the detail page. */
+  listingContext: string
+  /** Normalised text of the read detail pages only. */
+  detailContent: string
+}
+
+/** The offer page plus this promotion's own detail pages and only its sections of its own terms pages. */
+function withOwnTerms(ctx: VerifyContext): {
+  ctx: VerifyContext
+  termsStatus: TermsStatus
+  termsUrl: string | null
+  truncated: boolean
+  detail: DetailInfo
+} {
   const own = ctx.ownTermsPages ?? []
   const read = own.filter((page) => page.status === "read" && page.markdown)
   const termsStatus: TermsStatus =
     read.length > 0 ? "read" : own.length > 0 ? "unavailable" : (ctx.unassignedTermsPages ?? 0) > 0 ? "unmatched" : "not_linked"
   const termsUrl = (read[0] ?? own[0])?.url ?? null
   const truncated = read.some((page) => page.truncated)
-  if (read.length === 0) return { ctx, termsStatus, termsUrl, truncated }
   const titles = ctx.offerTitles ?? []
+  const ownPromotions = ctx.ownPromotionPages ?? []
+  const readPromotions = ownPromotions.filter((page) => page.status === "read" && page.markdown)
+  const firstUnread = ownPromotions.find((page) => page.status !== "read")
+  const promotionSections = readPromotions.map(
+    (page) => `Linked promotion page: ${page.url}\n\n${ownedTermsText(page.markdown!, ctx.offerIndex ?? 0, titles)}`,
+  )
+  const detail: DetailInfo = {
+    status: readPromotions.length > 0 ? "read" : ownPromotions.length > 0 ? "unavailable" : "not_linked",
+    url: (readPromotions[0] ?? ownPromotions[0])?.url ?? null,
+    reason: readPromotions.length > 0 ? "read" : (firstUnread?.reason ?? null),
+    truncated: readPromotions.some((page) => page.truncated),
+    listingContext: ownPromotions.map((page) => `${page.linkText} ${page.context}`).join(" | "),
+    detailContent: normaliseContent(promotionSections.join("\n\n")),
+  }
+  if (read.length === 0 && readPromotions.length === 0) return { ctx, termsStatus, termsUrl, truncated, detail }
   const sections = read.map(
     (page) => `Linked terms page: ${page.url}\n\n${ownedTermsText(page.markdown!, ctx.offerIndex ?? 0, titles)}`,
   )
-  const rawContent = [ctx.rawContent, ...sections].join("\n\n---\n\n")
+  const rawContent = [ctx.rawContent, ...promotionSections, ...sections].join("\n\n---\n\n")
   return {
     ctx: {
       ...ctx,
       rawContent,
       normalisedContent: normaliseContent(rawContent),
-      links: [...(ctx.links ?? []), ...read.flatMap((page) => extractLinks(page.markdown!, page.url))],
+      links: [
+        ...(ctx.links ?? []),
+        ...readPromotions.flatMap((page) => extractLinks(page.markdown!, page.url)),
+        ...read.flatMap((page) => extractLinks(page.markdown!, page.url)),
+      ],
     },
     termsStatus,
     termsUrl,
     truncated,
+    detail,
   }
+}
+
+const AMOUNT = /£\s?(\d+(?:\.\d{1,2})?)/g
+const PERCENT = /(\d{1,3})\s?%/g
+
+/**
+ * True when the listing card and the detail page state different values for this promotion's price or
+ * percentage: the verified value is on the detail page, the card states amounts of that kind, and none match.
+ */
+function listingDisagrees(detail: DetailInfo, price: string | null, discount: number | null): boolean {
+  if (detail.status !== "read" || !detail.listingContext) return false
+  const card = detail.listingContext
+  const amountsIn = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map((match) => Number(match[1]))
+  const priceValue = price ? Number(price.replace(/[^\d.]/g, "")) : NaN
+  if (Number.isFinite(priceValue) && priceValue > 0) {
+    const cardAmounts = amountsIn(card, AMOUNT)
+    if (cardAmounts.length > 0 && !cardAmounts.includes(priceValue) && amountsIn(detail.detailContent, AMOUNT).includes(priceValue)) {
+      // A card's "under £10" or "from £8" framing is a ceiling or floor, not a conflicting price.
+      if (!/\b(under|from|less than|up to)\s?£/i.test(card)) return true
+    }
+  }
+  if (discount !== null) {
+    const cardPercents = amountsIn(card, PERCENT)
+    if (cardPercents.length > 0 && !cardPercents.includes(discount)) return true
+  }
+  return false
 }
 
 export type PageLink = { text: string; url: string }
@@ -348,6 +435,123 @@ export function findTermsLinks(markdown: string, pageUrl: string, allowedHost: s
     }
   }
   return [...found.values()].sort((a, b) => b.score - a.score).map((entry) => entry.link)
+}
+
+/** Default maximum promotion detail pages fetched per source scan, subject to the API budget. */
+export const MAX_LINKED_PROMOTION_PAGES = 10
+/** Promotion links recorded per scan, including those not fetched, so skipped pages stay visible. */
+export const MAX_RECORDED_PROMOTION_LINKS = 25
+
+/** A promotion detail page as handled during a scan. Pages not read keep the reason they were not. */
+export type PromotionPage = TermsPage & { reason: "read" | "unavailable" | "over_budget" | "over_limit" }
+
+const DETAIL_LINK_TEXT =
+  /\b(view|see|discover|explore|find out more|more (details|info|information)|learn more|read more|full details|details|take a look)\b/
+const DETAIL_PATH = /\/(offers?|deals?|promotions?|promos?|whats-on|specials?)\/[^/?#]+/
+/** Site sections that are never a single promotion, even when linked from beside one. */
+const SITE_SECTION =
+  /\/(menus?|menu-highlights|find-a-pub|pubs-near-me|locations?|restaurants?|pub-finder|store-finder|contact|about|careers|jobs|gift-?cards?|faqs?|help|login|sign-?in|sign-?up|register|account|newsletter|blog|news|sports?|events?-near-me|order-and-pay-app|app)(\/|$)/
+
+/**
+ * Links from a listing page to individual promotion detail pages on the approved host, in page order. A link
+ * qualifies when it sits on a promotion card ("View Wednesday's deal", "See our lunch deals") or points below an
+ * offers section of the site. Terms, policy, redemption and general site links are never followed, nor is any
+ * page above the listing (the home page or the listing's own section).
+ */
+export function findPromotionLinks(markdown: string, pageUrl: string, allowedHost: string): TermsLink[] {
+  let pagePath: string
+  try {
+    pagePath = decodeURIComponent(new URL(pageUrl).pathname).toLowerCase().replace(/\/+$/, "")
+  } catch {
+    return []
+  }
+  const withoutImages = markdown.replace(/!\[([^\]]{0,300})\]\([^)\s]{1,2048}(?:\s+"[^"]{0,200}")?\)/g, " $1 ")
+  const found = new Map<string, TermsLink>()
+  for (const match of withoutImages.matchAll(/\[([^\]]{0,400})\]\(([^)\s]{1,2048})(?:\s+"[^"]{0,200}")?\)/g)) {
+    let url: URL
+    try {
+      url = new URL(match[2], pageUrl)
+    } catch {
+      continue
+    }
+    if (url.protocol !== "https:" || url.username || url.password) continue
+    url.hash = ""
+    url.search = ""
+    const href = url.toString()
+    if (!hostAllowed(href, allowedHost) || sameUrl(href, pageUrl)) continue
+    const path = decodeURIComponent(url.pathname).toLowerCase().replace(/\/+$/, "")
+    if (!path || pagePath.startsWith(`${path}/`) || path === pagePath) continue
+    if (/\.(pdf|jpe?g|png|gif|webp|svg|zip|docx?)$/.test(path)) continue
+    const linkText = match[1].replace(/\s+/g, " ").trim()
+    const text = normaliseForMatch(linkText)
+    const spacedPath = path.replace(/[/_-]+/g, " ")
+    if (TERMS_LINK_TEXT.test(text) || TERMS_PATH.test(path)) continue
+    if (SITE_POLICY.test(text) || SITE_POLICY.test(spacedPath) || SITE_SECTION.test(path)) continue
+    if (CLAIM_LINK_WORDS.test(text) || CLAIM_PATH.test(path)) continue
+    const context = linkContext(withoutImages, match.index ?? 0)
+    const nearPromotion = PROMO_CONTEXT.test(normaliseForMatch(context))
+    const detailText = DETAIL_LINK_TEXT.test(text) && (OFFER_WORDS.test(`${text} ${spacedPath}`) || /\bdeals?\b/.test(text) || nearPromotion)
+    const underOffers = DETAIL_PATH.test(path) && (pagePath === "" || path.startsWith(`${pagePath}/`) || nearPromotion)
+    if (!detailText && !underOffers) continue
+    const existing = found.get(href)
+    if (existing) {
+      existing.context = `${existing.context} | ${context}`.slice(0, 1600)
+      if (!existing.text) existing.text = linkText
+    } else {
+      found.set(href, { text: linkText, url: href, context })
+    }
+  }
+  return [...found.values()].slice(0, MAX_RECORDED_PROMOTION_LINKS)
+}
+
+export type KnownOfferForPriority = { title: string; endsOn?: string | null; needsReview?: boolean }
+
+/**
+ * Orders promotion links so the fetch limit is spent where it matters: first links tied to a known offer that
+ * expires within 14 days (or has passed its expiry), then links tied to an offer awaiting review, then the rest,
+ * keeping page order within each group.
+ */
+export function prioritisePromotionLinks<T extends PageLink & { context: string }>(
+  links: T[],
+  known: KnownOfferForPriority[],
+  today: string,
+): T[] {
+  const soon = new Date(`${today}T00:00:00Z`)
+  soon.setUTCDate(soon.getUTCDate() + 14)
+  const horizon = soon.toISOString().slice(0, 10)
+  const rank = (link: T) => {
+    let path = ""
+    try {
+      path = decodeURIComponent(new URL(link.url).pathname).replace(/[/_.-]+/g, " ")
+    } catch {
+      path = ""
+    }
+    const haystack = `${link.text} ${link.context} ${path}`
+    let best = 0
+    for (const offer of known) {
+      if (sharedWords(offer.title, haystack) === 0) continue
+      if (offer.endsOn && offer.endsOn <= horizon) best = Math.max(best, 2)
+      else if (offer.needsReview) best = Math.max(best, 1)
+    }
+    return best
+  }
+  return links
+    .map((link, index) => ({ link, index, rank: rank(link) }))
+    .sort((a, b) => b.rank - a.rank || a.index - b.index)
+    .map((entry) => entry.link)
+}
+
+/** Known offers a promotion link belongs to, by shared identifying words. Used to protect them from withdrawal. */
+export function offersForLink(link: PageLink & { context: string }, known: { offerKey: string; title: string }[]): string[] {
+  let path = ""
+  try {
+    path = decodeURIComponent(new URL(link.url).pathname).replace(/[/_.-]+/g, " ")
+  } catch {
+    path = ""
+  }
+  const scores = known.map((offer) => sharedWords(offer.title, `${link.text} ${link.context} ${path}`))
+  const best = Math.max(0, ...scores)
+  return best > 0 ? known.filter((_, index) => scores[index] === best).map((offer) => offer.offerKey) : []
 }
 
 /** The best promotion terms link on a page, or null. */
@@ -610,7 +814,7 @@ const CODE_WORDS = /\b(code|voucher|promo|coupon|use|enter|apply)\b/
  * no supported title, or with no supported deal information at all, is dropped.
  */
 export function verifyOffer(offer: ModelOffer, pageCtx: VerifyContext): VerifiedCandidate | null {
-  const { ctx, termsStatus, termsUrl, truncated } = withOwnTerms(pageCtx)
+  const { ctx, termsStatus, termsUrl, truncated, detail } = withOwnTerms(pageCtx)
   const unsupported: string[] = []
   const evidence: Record<string, string> = {}
   const accept = (field: string, quote: string) => {
@@ -789,6 +993,31 @@ export function verifyOffer(offer: ModelOffer, pageCtx: VerifyContext): Verified
   if (!endsOn) missing.push("expiry_date")
   if (!method) missing.push("redemption_method")
 
+  let availability: string | null = null
+  const availabilityValue = offer.availability?.value?.trim().replace(/\s+/g, " ") ?? ""
+  const availabilityQuote = offer.availability?.evidence ?? null
+  if (availabilityValue) {
+    if (quoteOnPage(availabilityQuote, ctx.normalisedContent) && overlap(availabilityValue, availabilityQuote!) >= 0.5) {
+      availability = availabilityValue.slice(0, 300)
+      accept("availability", availabilityQuote!)
+    } else unsupported.push("availability")
+  }
+  // Availability is shown with the terms customers read, so it is kept there too when the terms omit it.
+  if (availability && !normaliseForMatch(text.terms ?? "").includes(normaliseForMatch(availability))) {
+    text.terms = [availability, text.terms].filter(Boolean).join("\n")
+  }
+  const mainContent = normaliseForMatch(pageCtx.normalisedContent)
+  const detailContent = normaliseForMatch(detail.detailContent)
+  const detailFields =
+    detail.status === "read"
+      ? Object.entries(evidence)
+          .filter(([, quote]) => {
+            const q = normaliseForMatch(quote)
+            return detailContent.includes(q) && !mainContent.includes(q)
+          })
+          .map(([field]) => field)
+      : []
+
   const extracted: VerifiedCandidate["extracted"] = {
     title: text.title,
     deal_label: text.deal_label,
@@ -811,6 +1040,14 @@ export function verifyOffer(offer: ModelOffer, pageCtx: VerifyContext): Verified
     terms_status: termsStatus,
     terms_source_url: termsUrl,
     terms_truncated: truncated,
+    availability,
+    listing_source_url: pageCtx.pageUrl ?? null,
+    detail_status: detail.status,
+    detail_source_url: detail.url,
+    detail_reason: detail.status === "unavailable" ? detail.reason : null,
+    detail_truncated: detail.truncated,
+    detail_conflict: listingDisagrees(detail, price, discount),
+    detail_fields: detailFields,
   }
   return {
     offerKey: offerKey(ctx.brandId, extracted.title, extracted.eligible_customers),
@@ -857,6 +1094,8 @@ export function candidateContentHash(extracted: VerifiedCandidate["extracted"]):
     const value = extracted[field]
     return [field, typeof value === "string" ? normaliseForMatch(value) : value]
   })
+  // Added only when stated, so candidates recorded before availability was captured keep their hash.
+  if (extracted.availability) canonical.push(["availability", normaliseForMatch(extracted.availability)])
   return sha256Hex(JSON.stringify(canonical))
 }
 
@@ -874,6 +1113,48 @@ export function matchManualOffer(title: string, manualOffers: { id: string; titl
     if (score >= 0.6 && (!best || score > best.score)) best = { id: offer.id, score }
   }
   return best?.id ?? null
+}
+
+function sameDetailPromotion(a: VerifiedCandidate, b: VerifiedCandidate): boolean {
+  const urlA = a.extracted.detail_status === "read" ? a.extracted.detail_source_url : null
+  const urlB = b.extracted.detail_status === "read" ? b.extracted.detail_source_url : null
+  if (!urlA || !urlB || !sameUrl(urlA, urlB)) return false
+  if ((a.extracted.eligible_customers ?? "") !== (b.extracted.eligible_customers ?? "")) return false
+  const tokensA = new Set(identityTokens(a.extracted.title))
+  const tokensB = identityTokens(b.extracted.title)
+  const shared = tokensB.filter((token) => tokensA.has(token)).length
+  return shared > 0 && shared >= Math.min(tokensA.size, tokensB.length) * 0.5
+}
+
+function conflictingValues(a: VerifiedCandidate, b: VerifiedCandidate): boolean {
+  const differ = <T>(x: T | null | undefined, y: T | null | undefined) => x != null && y != null && x !== y
+  return (
+    differ(a.extracted.promotional_price, b.extracted.promotional_price) ||
+    differ(a.extracted.discount_percent, b.extracted.discount_percent) ||
+    differ(a.extracted.ends_on, b.extracted.ends_on) ||
+    differ(a.extracted.starts_on, b.extracted.starts_on)
+  )
+}
+
+/** Fills gaps in the kept copy with verified detail from its duplicate. Never overwrites a stated value. */
+function mergeDetailEvidence(kept: VerifiedCandidate, other: VerifiedCandidate) {
+  const a = kept.extracted
+  const b = other.extracted
+  if (!a.availability && b.availability) {
+    a.availability = b.availability
+    if (other.evidence.availability) kept.evidence.availability = other.evidence.availability
+    if (!normaliseForMatch(a.terms ?? "").includes(normaliseForMatch(b.availability))) {
+      a.terms = [b.availability, a.terms].filter(Boolean).join("\n")
+    }
+  }
+  if (a.detail_status !== "read" && b.detail_status === "read") {
+    a.detail_status = b.detail_status
+    a.detail_source_url = b.detail_source_url
+    a.detail_reason = null
+    a.detail_truncated = b.detail_truncated
+  }
+  if (b.detail_fields?.length) a.detail_fields = [...new Set([...(a.detail_fields ?? []), ...b.detail_fields])]
+  kept.contentHash = candidateContentHash(a)
 }
 
 export type ParseResult = { ok: true; candidates: VerifiedCandidate[]; dropped: number } | { ok: false; code: "invalid_ai_output" }
@@ -897,6 +1178,8 @@ export function parseAndVerify(content: string | null, ctx: VerifyContext): Pars
   const pages = ctx.termsPages
   const owners = pages ? assignTermsPages(titles, pages) : []
   const unassigned = owners.filter((list) => list.length === 0).length
+  const promotionPages = ctx.promotionPages ?? []
+  const promotionOwners = assignTermsPages(titles, promotionPages)
   for (const [index, offer] of offers.entries()) {
     const verified = verifyOffer(offer, {
       ...ctx,
@@ -904,8 +1187,20 @@ export function parseAndVerify(content: string | null, ctx: VerifyContext): Pars
       unassignedTermsPages: unassigned,
       offerTitles: titles,
       offerIndex: index,
+      ownPromotionPages: promotionPages.filter((_, page) => promotionOwners[page].includes(index)),
     })
-    if (!verified || seen.has(verified.offerKey)) {
+    if (!verified) {
+      dropped += 1
+      continue
+    }
+    // The same promotion described twice (on the listing and its detail page, or under slightly different
+    // titles) is recorded once, keeping what the detail page adds.
+    const twin = seen.has(verified.offerKey)
+      ? candidates.find((other) => other.offerKey === verified.offerKey)
+      : candidates.find((other) => sameDetailPromotion(other, verified))
+    if (twin) {
+      if (conflictingValues(twin, verified)) twin.extracted.detail_conflict = true
+      mergeDetailEvidence(twin, verified)
       dropped += 1
       continue
     }
