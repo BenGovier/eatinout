@@ -180,6 +180,47 @@ function AddBrandDialog({ onCreated }: { onCreated: (message: string, isWarning:
     setErrors((prev) => ({ ...prev, [field]: undefined, form: undefined }))
   }
 
+  const [isFetching, setIsFetching] = useState(false)
+  const [prefillNote, setPrefillNote] = useState<string | null>(null)
+
+  async function fillFromWebsite() {
+    const website = values.website_url.trim()
+    if (!isValidHttpUrl(website)) {
+      setErrors((prev) => ({ ...prev, website_url: "Enter a full https:// website address first" }))
+      return
+    }
+    setIsFetching(true)
+    setPrefillNote(null)
+    try {
+      const response = await fetch("/api/admin/national/brands/prefill", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ website_url: website }),
+      })
+      const data = await response.json().catch(() => null)
+      if (!response.ok || !data?.success) {
+        setErrors((prev) => ({ ...prev, website_url: data?.message || "Couldn't read that website" }))
+        return
+      }
+      const details = data.details as { name: string | null; description: string | null }
+      setValues((prev) => ({
+        ...prev,
+        name: prev.name.trim() ? prev.name : (details.name ?? ""),
+        description: prev.description.trim() ? prev.description : (details.description ?? ""),
+      }))
+      setPrefillNote(
+        details.name || details.description
+          ? "Details filled in from the website. Check them before creating."
+          : "The website didn't list a name or description. Fill them in by hand.",
+      )
+    } catch {
+      setErrors((prev) => ({ ...prev, website_url: "Network error. Please try again." }))
+    } finally {
+      setIsFetching(false)
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (isSaving) return
@@ -213,10 +254,17 @@ function AddBrandDialog({ onCreated }: { onCreated: (message: string, isWarning:
 
       setOpen(false)
       setValues(EMPTY_FORM)
+      setPrefillNote(null)
+      const source = data.source as { created?: boolean; reason?: string } | undefined
+      const sourceNote = source?.created
+        ? " Its website was saved as the offer source. Verify it on the merchant page to start scanning."
+        : source?.reason && values.website_url.trim()
+          ? ` ${source.reason}`
+          : ""
       if (data.partial) {
-        onCreated(data.message || `Brand created (ID: ${data.brand?.id}), but the audit log failed.`, true)
+        onCreated((data.message || `Brand created (ID: ${data.brand?.id}), but the audit log failed.`) + sourceNote, true)
       } else {
-        onCreated(`"${data.brand?.name ?? values.name.trim()}" created as a draft.`, false)
+        onCreated(`"${data.brand?.name ?? values.name.trim()}" created as a draft.${sourceNote}`, Boolean(values.website_url.trim()) && !source?.created)
       }
     } catch {
       setErrors({ form: "Network error. Please try again." })
@@ -294,6 +342,21 @@ function AddBrandDialog({ onCreated }: { onCreated: (message: string, isWarning:
                 aria-describedby={errors.website_url ? "brand-website-error" : undefined}
               />
               <FieldError id="brand-website-error" message={errors.website_url} />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={fillFromWebsite}
+                disabled={isSaving || isFetching || !values.website_url.trim()}
+              >
+                {isFetching ? <Loader2 className="h-4 w-4 mr-1 animate-spin" aria-hidden="true" /> : null}
+                {isFetching ? "Reading website…" : "Fill from website"}
+              </Button>
+              {prefillNote && (
+                <p className="text-xs text-muted-foreground" role="status">
+                  {prefillNote}
+                </p>
+              )}
             </div>
 
             <div className="space-y-1.5">

@@ -27,6 +27,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { LogoUploadField } from "@/components/admin/national/logo-upload-field"
 import { MainImageManager } from "@/components/admin/national/main-image-manager"
 import { DeleteMerchantCard } from "@/components/admin/national/delete-merchant-card"
+import { MerchantWorkCard } from "@/components/admin/national/merchant-work-card"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -909,6 +910,7 @@ export default function AdminNationalBrandDetailPage() {
               setNotice(nextNotice)
             }}
           />
+          <MerchantWorkCard brandId={brand.id} />
           <DeleteMerchantCard key={`${brand.id}:${brand.status}`} brandId={brand.id} brandName={brand.name} />
         </div>
       </div>

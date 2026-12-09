@@ -51,7 +51,7 @@ async function post(url: string) {
   return body.message ?? "Done"
 }
 
-function ItemRow({ item, onDone }: { item: ReviewItem; onDone: () => void }) {
+export function ItemRow({ item, onDone }: { item: ReviewItem; onDone: () => void }) {
   const [busy, setBusy] = useState<"confirm" | "resolve" | null>(null)
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
   const kind = KIND[item.kind]

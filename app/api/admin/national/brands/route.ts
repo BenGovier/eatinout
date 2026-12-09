@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server"
 import supabaseAdmin from "@/lib/supabase/admin"
 import { verifyAdminToken } from "@/lib/auth-admin"
+import { validateNewSource } from "@/lib/national/automation/sources"
 
 export const dynamic = "force-dynamic"
 
@@ -113,6 +114,32 @@ function validateBrandInput(body: unknown): { input?: BrandInput; errors: Record
   }
 }
 
+type WebsiteSourceOutcome = { created: boolean; id?: string; reason?: string }
+
+/** Onboarding saves the merchant's website as its offer source; it still needs verifying before it is scanned. */
+async function createWebsiteSource(brandId: string, websiteUrl: string | null, adminUserId: string): Promise<WebsiteSourceOutcome> {
+  if (!websiteUrl) return { created: false, reason: "No website was given" }
+  const validation = validateNewSource({ brand_id: brandId, url: websiteUrl, source_type: "official_page", label: "Official website" })
+  if (!validation.ok) return { created: false, reason: validation.errors.url ?? "The website can't be used as an offer source" }
+  const { data, error } = await supabaseAdmin
+    .from("national_offer_sources")
+    .insert({
+      ...validation.value,
+      status: "pending_verification",
+      permission_verified: false,
+      terms_verified: false,
+      created_by: adminUserId,
+      updated_by: adminUserId,
+    })
+    .select("id")
+    .single()
+  if (error || !data) {
+    console.error(`Offer source creation failed for national brand ${brandId}:`, error)
+    return { created: false, reason: "The offer source couldn't be saved. Add it from the merchant page." }
+  }
+  return { created: true, id: String(data.id) }
+}
+
 export async function POST(req: NextRequest) {
   try {
     const adminCheck = await verifyAdminToken(req)
@@ -198,6 +225,8 @@ export async function POST(req: NextRequest) {
       },
     })
 
+    const source = await createWebsiteSource(brand.id, brand.website_url, adminUserId)
+
     if (auditError) {
       console.error(`Audit log failed for created national brand ${brand.id}:`, auditError)
       return json(
@@ -206,13 +235,14 @@ export async function POST(req: NextRequest) {
           partial: true,
           auditLogged: false,
           brand,
+          source,
           message: `Brand created (ID: ${brand.id}), but the audit log entry could not be recorded.`,
         },
         201,
       )
     }
 
-    return json({ success: true, partial: false, auditLogged: true, brand }, 201)
+    return json({ success: true, partial: false, auditLogged: true, brand, source }, 201)
   } catch (error) {
     console.error("Error creating national brand:", error)
     return json({ success: false, message: "An error occurred" }, 500)
