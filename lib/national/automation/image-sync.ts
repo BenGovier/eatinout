@@ -14,8 +14,11 @@ import {
 /** The scraped page an image sync works from. Only successful scrapes reach the sync. */
 export type ImagePage = { html: string | null; rawHtml?: string | null; ogImage: string | null; pageUrl: string }
 
-/** Upper bound on image downloads per source scan, so a page full of images cannot exhaust the run. */
-export const MAX_IMAGE_DOWNLOADS_PER_SCAN = 8
+/**
+ * Upper bound on new image downloads per source scan. Images only serve the merchant's main image, and the newest
+ * stored image wins, so one fresh download per scan is enough to keep it current.
+ */
+export const MAX_IMAGE_DOWNLOADS_PER_SCAN = 1
 
 export type ImageSyncOutcome =
   | "recorded_only"
@@ -201,27 +204,26 @@ async function syncMatches(
         summary.outcomes[offerKey] = "rejected_image"
         continue
       }
+      // Imagery only feeds the merchant's main image, so offers are never given their own copy. An image already
+      // stored for an unchanged URL is reused without downloading again.
+      if (observed.imageId && !observed.urlChanged) {
+        summary.outcomes[offerKey] = "unchanged"
+        continue
+      }
       if (downloads >= MAX_IMAGE_DOWNLOADS_PER_SCAN) {
         summary.outcomes[offerKey] = "download_cap"
-        if (observed.imageId) {
-          const result = await store.setOfferImage(source.id, offerKey, observed.imageId)
-          if (result === "updated") summary.offersUpdated += 1
-        }
         continue
       }
       downloads += 1
       const fresh = await store.fetchAndStore({ brandId: source.brand_id, url: match.image.url, host })
       if (!fresh.ok) {
         summary.outcomes[offerKey] = fresh.code
-        // The previously stored copy, if any, stays on the offer.
         continue
       }
       summary.downloaded += 1
       const contentChanged = await store.attach(observed.observationId, fresh.contentSha256, fresh.imageId)
       if (contentChanged) summary.contentChanges += 1
-      const result = await store.setOfferImage(source.id, offerKey, fresh.imageId)
-      if (result === "updated") summary.offersUpdated += 1
-      summary.outcomes[offerKey] = result
+      summary.outcomes[offerKey] = "stored"
     } catch (error) {
       summary.outcomes[offerKey] = "error"
       console.error("[national-automation] official_image_sync_failed", {

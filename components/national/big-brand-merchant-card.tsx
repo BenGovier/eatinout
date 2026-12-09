@@ -2,6 +2,7 @@ import Image from "next/image"
 import Link from "next/link"
 import { ArrowRight, Store } from "lucide-react"
 import type { PublicMerchantSummary } from "@/lib/national/merchants"
+import { MerchantLogoMark } from "@/components/national/merchant-logo-mark"
 
 export function merchantHref(slug: string, offerId?: string) {
   const base = `/big-brands/merchant/${encodeURIComponent(slug)}`
@@ -9,17 +10,7 @@ export function merchantHref(slug: string, offerId?: string) {
 }
 
 export function MerchantLogo({ name, src, className }: { name: string; src: string | null; className: string }) {
-  return (
-    <div className={`relative shrink-0 overflow-hidden border border-gray-100 bg-white shadow-sm ${className}`}>
-      {src ? (
-        <Image src={src} alt={`${name} logo`} fill sizes="64px" className="object-contain p-1" />
-      ) : (
-        <span aria-hidden="true" className="flex h-full w-full items-center justify-center text-base font-extrabold text-gray-700">
-          {name.slice(0, 1).toUpperCase()}
-        </span>
-      )}
-    </div>
-  )
+  return <MerchantLogoMark name={name} src={src} className={className} shadow />
 }
 
 /** Fixed-height card: two headline slots are always reserved so 1 and 50 offers render the same height. */

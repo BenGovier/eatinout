@@ -130,7 +130,6 @@ function evaluateReadiness(
     check("deal_label", "Offer has a deal label", hasText(offer.deal_label), "Add a deal label, for example “20% off”."),
     check("description", "Offer has a description", hasText(offer.description), "Add a description."),
     check("terms", "Offer has terms and conditions", hasText(offer.terms), "Add terms and conditions."),
-    check("image", "Offer has a saved main image", hasText(offer.offer_image_url), "Upload and save the main offer image."),
     { key: "dates", label: "Start and expiry dates are valid", ok: dates.ok, reason: dates.reason },
     {
       key: "redemption",

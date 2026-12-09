@@ -575,3 +575,34 @@ export function OfferImageUploader({ offer, brand, onSaved }: Props) {
     </div>
   )
 }
+
+export function OfferCardPreviewPanel({ offer, brand }: { offer: EditorOffer; brand: EditorBrand }) {
+  return (
+    <section aria-labelledby="offer-card-preview-heading" className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h2 id="offer-card-preview-heading" className="text-sm font-semibold text-gray-900">
+          Mobile card preview
+        </h2>
+        <p className="text-xs text-gray-500">
+          Offers don&apos;t need their own image. Customers see the merchant&apos;s main image and logo, which you can change on
+          the merchant page.
+        </p>
+      </div>
+      <div className="max-w-sm">
+        <MobileFrame>
+          <NationalOfferCardPreview
+            brandName={brand.name}
+            brandInitials={initialsFor(brand.name)}
+            brandLogoUrl={brand.logo_url}
+            headline={offer.title}
+            discountLabel={offer.deal_label}
+            description={offer.description ?? ""}
+            expiryLabel={expiryLabelFor(offer.ends_at)}
+            terms={termsFor(offer.terms)}
+            imageTreatment="photo"
+          />
+        </MobileFrame>
+      </div>
+    </section>
+  )
+}

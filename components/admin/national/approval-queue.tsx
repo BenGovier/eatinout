@@ -74,13 +74,11 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T
 }
 
-const MAX_IMAGE_BYTES = 4 * 1024 * 1024
 const COMPARED_FIELDS = ["title", "deal_label", "description", "terms", "starts_at", "ends_at"] as const
 
 type ApprovalOutcome = {
   offerId: string
   published: boolean
-  imageUploaded: boolean
   problems: string[]
 }
 const fetcher = <T,>(url: string) => request<T>(url)
@@ -262,7 +260,7 @@ function ReviewDialog({ candidateId, onClose, onReviewed }: { candidateId: strin
 }
 
 function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () => void }) {
-  const { candidate, related_offers: related, image_options: images } = detail
+  const { candidate, related_offers: related } = detail
   const x = candidate.extracted
   // One key per review attempt: retries after a network failure reuse it, so the action is never applied twice.
   const [reviewKey] = useState(() => crypto.randomUUID())
@@ -285,9 +283,6 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
   const [voucherCode, setVoucherCode] = useState(text(x.voucher_code))
   const [includeDestination, setIncludeDestination] = useState(Boolean(initialDestinationUrl || text(x.voucher_code)))
   const [replaceDestination, setReplaceDestination] = useState(false)
-  const preparedArtwork = storedArtworkUrl(candidate.automation_reasons)
-  const [image, setImage] = useState<string>(preparedArtwork && images.includes(preparedArtwork) ? preparedArtwork : "none")
-  const [imageFile, setImageFile] = useState<File | null>(null)
   const [note, setNote] = useState("")
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
@@ -302,29 +297,6 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
   const evidence = Object.entries(candidate.evidence ?? {})
     .map(([field, value]) => [field, evidenceText(value)] as const)
     .filter((entry): entry is readonly [string, string] => Boolean(entry[1]))
-
-  function chooseFile(file: File | null) {
-    if (file && file.size > MAX_IMAGE_BYTES) {
-      setErrors((prev) => ({ ...prev, image: "Images must be 4 MB or smaller." }))
-      setImageFile(null)
-      return
-    }
-    setErrors(({ image: _removed, ...rest }) => rest)
-    setImageFile(file)
-  }
-
-  async function uploadImage(offerId: string): Promise<string | null> {
-    if (!imageFile) return null
-    const form = new FormData()
-    form.append("file", imageFile)
-    form.append("treatment", "artwork")
-    try {
-      await request(`/api/admin/national/brands/${candidate.brand_id}/offers/${offerId}/image`, { method: "POST", body: form })
-      return null
-    } catch (err) {
-      return `Image not uploaded: ${(err as ApiError).message}`
-    }
-  }
 
   async function publish(offerId: string): Promise<string[]> {
     try {
@@ -365,7 +337,7 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
             starts_at: startsAt ? londonInstant(startsAt, "00:00:00") : null,
             ends_at: endsAt ? londonInstant(endsAt, "23:59:59") : null,
             redemption_method: method,
-            offer_image_url: imageFile || image === "none" ? null : image,
+            offer_image_url: null,
           },
           destination: includeDestination
             ? { destination_url: destinationUrl || null, voucher_code: voucherCode || null, tracking_reference: null }
@@ -381,14 +353,11 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
       }
       // The draft is already saved at this point; later steps report problems instead of undoing it.
       const problems: string[] = []
-      const imageProblem = await uploadImage(offerId)
-      if (imageProblem) problems.push(imageProblem)
       const publishProblems = andPublish ? await publish(offerId) : []
       problems.push(...publishProblems)
       setOutcome({
         offerId,
         published: andPublish && publishProblems.length === 0,
-        imageUploaded: Boolean(imageFile) && !imageProblem,
         problems,
       })
     } catch (err) {
@@ -436,12 +405,6 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
             <Check className="size-4 text-primary" aria-hidden="true" />
             Draft offer saved
           </li>
-          {outcome.imageUploaded ? (
-            <li className="flex items-center gap-2 text-foreground">
-              <Check className="size-4 text-primary" aria-hidden="true" />
-              Image uploaded
-            </li>
-          ) : null}
           {outcome.published ? (
             <li className="flex items-center gap-2 text-foreground">
               <Check className="size-4 text-primary" aria-hidden="true" />
@@ -630,38 +593,9 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
           <Input id="c-end" type="date" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} aria-invalid={Boolean(err("offer.ends_at"))} aria-describedby="c-end-error" />
           <FieldError id="c-end-error" message={err("offer.ends_at")} />
         </div>
-        <div className="flex flex-col gap-2 sm:col-span-2">
-          <Label htmlFor="c-image">Image</Label>
-          <Select value={image} onValueChange={setImage} disabled={Boolean(imageFile)}>
-            <SelectTrigger id="c-image">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">No image (add one before publishing)</SelectItem>
-              {images.map((url) => (
-                <SelectItem key={url} value={url}>
-                  {url === preparedArtwork ? `Prepared artwork (${url.split("/").pop()})` : url.split("/").pop()}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <p className="text-sm text-muted-foreground">Choose an image this brand already uses, or upload a new one below.</p>
-        </div>
-        <div className="flex flex-col gap-2 sm:col-span-2">
-          <Label htmlFor="c-upload">Upload promotional artwork (optional)</Label>
-          <Input
-            id="c-upload"
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            onChange={(e) => chooseFile(e.target.files?.[0] ?? null)}
-            aria-invalid={Boolean(err("image"))}
-            aria-describedby="c-upload-help c-upload-error"
-          />
-          <p id="c-upload-help" className="text-sm text-muted-foreground">
-            JPEG, PNG or WebP up to 4 MB. It is processed and stored after the draft is saved. Crop photographs in the offer editor.
-          </p>
-          <FieldError id="c-upload-error" message={err("image")} />
-        </div>
+        <p className="text-sm text-muted-foreground sm:col-span-2">
+          Offers don&apos;t need an image. Customers see the merchant&apos;s main image and logo instead.
+        </p>
       </div>
 
       <fieldset className="flex flex-col gap-4 rounded-md border border-border p-4">

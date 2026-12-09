@@ -136,7 +136,7 @@ describe("national automatic publication", () => {
     expect(offers.rows[0]).toMatchObject({
       title: "25% off main courses for students",
       publication_status: "published",
-      offer_image_url: ARTWORK,
+      offer_image_url: null,
       created_by: null,
     })
     expect(String(offers.rows[0].deal_label)).toContain("25%")

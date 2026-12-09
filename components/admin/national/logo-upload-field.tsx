@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent } fro
 import { AlertCircle, ImageUp, Loader2, Store } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { BrandImageCropper, CHECKERBOARD_STYLE, CroppedPreview } from "@/components/admin/national/brand-image-cropper"
+import { MerchantLogoMark } from "@/components/national/merchant-logo-mark"
 import { LOGO_SPEC, cropRectFor, initialCropView, type CropView } from "@/lib/national/crop-math"
 
 const ACCEPTED_TYPES = ["image/png", "image/jpeg", "image/webp"] as const
@@ -154,18 +155,17 @@ export function LogoUploadField<TBrand>({
             disabled={isUploading}
           />
           <p id={`${inputId}-logo-help`} className="text-xs leading-relaxed text-gray-600">
-            Keep the logo inside the dashed safe area. Zoom out to add transparent padding. Saved as a 512 × 512 square.
+            The logo can fill the frame; keep it inside the thin dashed line so the rounded corners never touch it. Zooming
+            out adds transparent padding. Saved as a 512 × 512 square.
           </p>
-          <div className="flex items-end justify-center gap-4" aria-label="How the logo will appear">
+          <div className="flex items-end justify-center gap-4" aria-label="How the logo will appear to customers">
             {[
-              { size: "h-16 w-16", label: "Merchant page" },
-              { size: "h-10 w-10", label: "Card" },
-              { size: "h-7 w-7", label: "Small" },
+              { box: "h-16 w-16 rounded-2xl", shadow: true, label: "Merchant page" },
+              { box: "h-14 w-14 rounded-xl", shadow: true, label: "Merchant card" },
+              { box: "h-10 w-10 rounded-lg", shadow: false, label: "Offer card" },
             ].map((preview) => (
               <div key={preview.label} className="flex flex-col items-center gap-1">
-                <div
-                  className={`relative overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm ${preview.size}`}
-                >
+                <MerchantLogoMark name={brandName} className={preview.box} shadow={preview.shadow}>
                   <CroppedPreview
                     spec={LOGO_SPEC}
                     src={selection.previewUrl}
@@ -173,7 +173,7 @@ export function LogoUploadField<TBrand>({
                     sourceHeight={selection.height}
                     view={view}
                   />
-                </div>
+                </MerchantLogoMark>
                 <span className="text-[11px] text-gray-500">{preview.label}</span>
               </div>
             ))}

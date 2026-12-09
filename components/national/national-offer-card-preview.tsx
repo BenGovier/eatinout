@@ -2,6 +2,7 @@ import type { ReactNode } from "react"
 import { CalendarClock, ChevronDown, ImageIcon, Lock } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { LOGO_INSET_STYLE } from "@/components/national/merchant-logo-mark"
 
 export type OfferImageTreatment = "photo" | "artwork"
 
@@ -91,7 +92,8 @@ export function NationalOfferCardPreview({
       <div className="flex flex-col gap-3 p-4">
         <div className="flex items-center gap-3">
           <div
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white p-1"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white"
+            style={LOGO_INSET_STYLE}
             aria-hidden="true"
           >
             {brandLogoUrl ? (

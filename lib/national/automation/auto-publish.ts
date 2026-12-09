@@ -178,14 +178,10 @@ export async function autoPublishPending(
       })
       if (candidate.matched_offer_id) blockers.unshift("possible_manual_duplicate")
 
-      // An image is optional. The official artwork is used only when the source authorises reuse and the scan matched
-      // it to this promotion; it is looked up even when the offer is held back, so the Approval Queue preselects it.
-      const imageUrl = await deps
-        .prepareImage({ brand: ctx.brand, source: ctx.source, offer, offerKey: candidate.offer_key })
-        .catch(() => null)
+      // Offers never carry their own image; automation imagery serves only the merchant's main image.
       if (!ctx.publish) blockers.push("auto_publication_disabled")
       if (blockers.length > 0) {
-        await deps.flag(candidate, blockers, imageUrl)
+        await deps.flag(candidate, blockers, null)
         summary.exceptions += 1
         continue
       }
@@ -195,7 +191,7 @@ export async function autoPublishPending(
         leaseOwner: ctx.leaseOwner,
         sourceId: ctx.source.id,
         candidate,
-        offer: { ...offer, offer_image_url: imageUrl },
+        offer: { ...offer, offer_image_url: null },
         destination,
         publish: ctx.publish,
       })

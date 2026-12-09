@@ -47,7 +47,7 @@ export const LOGO_SPEC: CropSpec = {
 }
 
 /** The logo safe area: everything inside this inset stays visible in every place the logo is shown. */
-export const LOGO_SAFE_INSET = 0.1
+export const LOGO_SAFE_INSET = 0.04
 
 export function baseCropWidth(spec: CropSpec, sourceWidth: number, sourceHeight: number) {
   return spec.mode === "cover"

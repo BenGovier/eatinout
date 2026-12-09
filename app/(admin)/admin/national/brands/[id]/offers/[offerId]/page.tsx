@@ -20,7 +20,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
 import {
-  OfferImageUploader,
+  OfferCardPreviewPanel,
   type EditorBrand,
   type EditorOffer,
 } from "@/components/admin/national/offer-image-uploader"
@@ -833,14 +833,6 @@ export default function AdminNationalOfferEditorPage() {
   const [readinessKey, setReadinessKey] = useState(0)
   const refreshReadiness = useCallback(() => setReadinessKey((key) => key + 1), [])
 
-  const onImageSaved = useCallback(
-    (saved: EditorOffer) => {
-      setOffer(saved)
-      refreshReadiness()
-    },
-    [refreshReadiness],
-  )
-
   // Only the stored status changed, so unsaved form edits are kept.
   const onPublicationChanged = useCallback((updated: EditorOffer) => setOffer(updated), [])
 
@@ -1039,10 +1031,7 @@ export default function AdminNationalOfferEditorPage() {
         </p>
       </header>
 
-      {/* Constrains the uploader's saved/current image preview without altering the uploader or the stored image. */}
-      <div className="[&_form_.aspect-video.rounded-md]:max-w-sm">
-        <OfferImageUploader offer={previewOffer} brand={brand} onSaved={onImageSaved} />
-      </div>
+      <OfferCardPreviewPanel offer={previewOffer} brand={brand} />
 
       <Card className="shadow-md">
         <CardHeader>

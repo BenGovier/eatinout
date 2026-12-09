@@ -73,16 +73,26 @@ function fakeStore(options: StoreOptions = {}) {
 const page = { html: PAGE_HTML, ogImage: null, pageUrl: PAGE_URL }
 
 describe("official image sync during source scans", () => {
-  it("records provenance and updates matched offers when reuse is authorised", async () => {
+  it("records provenance for every match but stores one image for the merchant and never attaches it to offers", async () => {
     const store = fakeStore()
     const summary = await syncOfficialImages(store, { sourceId: SOURCE_ID, page, offers: OFFERS })
 
     expect(summary.matched).toBe(2)
     expect(store.observe).toHaveBeenCalledTimes(2)
-    expect(store.fetchAndStore).toHaveBeenCalledTimes(2)
-    expect(store.setOfferImage).toHaveBeenCalledWith(SOURCE_ID, "festive", "img-festive-lunch.jpg")
-    expect(summary.offersUpdated).toBe(2)
-    expect(summary.outcomes).toEqual({ festive: "updated", kids: "updated" })
+    expect(store.fetchAndStore).toHaveBeenCalledTimes(1)
+    expect(store.attach).toHaveBeenCalledWith("obs-festive", "a".repeat(64), "img-festive-lunch.jpg")
+    expect(store.setOfferImage).not.toHaveBeenCalled()
+    expect(summary.offersUpdated).toBe(0)
+    expect(summary.outcomes).toEqual({ festive: "stored", kids: "download_cap" })
+  })
+
+  it("reuses an image already stored for an unchanged URL without downloading it again", async () => {
+    const store = fakeStore({ previousImageId: "img-stored" })
+    const summary = await syncOfficialImages(store, { sourceId: SOURCE_ID, page, offers: OFFERS })
+
+    expect(store.fetchAndStore).not.toHaveBeenCalled()
+    expect(store.setOfferImage).not.toHaveBeenCalled()
+    expect(summary.outcomes).toEqual({ festive: "unchanged", kids: "unchanged" })
   })
 
   it("only records provenance when the source has not authorised image reuse", async () => {
@@ -109,7 +119,7 @@ describe("official image sync during source scans", () => {
     const summary = await syncOfficialImages(store, { sourceId: SOURCE_ID, page, offers: OFFERS })
 
     expect(summary.urlChanges).toBe(2)
-    expect(summary.contentChanges).toBe(2)
+    expect(summary.contentChanges).toBe(1)
     expect(store.attach).toHaveBeenCalledWith("obs-festive", "a".repeat(64), "img-festive-lunch.jpg")
   })
 
@@ -118,12 +128,13 @@ describe("official image sync during source scans", () => {
     await syncOfficialImages(store, { sourceId: SOURCE_ID, page, offers: null })
 
     expect(store.liveOffers).toHaveBeenCalledWith(SOURCE_ID)
-    expect(store.setOfferImage).toHaveBeenCalledTimes(2)
+    expect(store.fetchAndStore).toHaveBeenCalledTimes(1)
+    expect(store.setOfferImage).not.toHaveBeenCalled()
   })
 
   it("keeps the existing image when a download fails or the artwork is rejected", async () => {
     for (const code of ["download_failed", "rejected_image"] as const) {
-      const store = fakeStore({ previousImageId: "img-old", fetchResult: { ok: false, code } })
+      const store = fakeStore({ previousImageId: "img-old", urlChanged: true, fetchResult: { ok: false, code } })
       const summary = await syncOfficialImages(store, { sourceId: SOURCE_ID, page, offers: OFFERS })
 
       expect(store.setOfferImage).not.toHaveBeenCalled()
@@ -140,7 +151,7 @@ describe("official image sync during source scans", () => {
     errorLog.mockRestore()
 
     expect(Object.values(summary.outcomes)).toContain("error")
-    expect(summary.offersUpdated).toBe(1)
+    expect(summary.downloaded).toBe(1)
   })
 
   it("does nothing when the page has no images or no offers", async () => {
@@ -161,7 +172,7 @@ describe("official image sync during source scans", () => {
     expect(store.observe).not.toHaveBeenCalled()
   })
 
-  it("caps downloads per scan and falls back to the stored copy beyond the cap", async () => {
+  it("caps new downloads per scan and never attaches images to offers", async () => {
     const cards = Array.from({ length: MAX_IMAGE_DOWNLOADS_PER_SCAN + 2 }, (_, i) => `
       <li class="offer-card">
         <img src="https://images.ctfassets.net/px/deal-${i}.jpg" alt="">
@@ -173,18 +184,19 @@ describe("official image sync during source scans", () => {
       title: `Deal number ${i} special`,
       urls: [`https://www.pizzaexpress.com/offers/deal-${i}/terms`],
     }))
-    const store = fakeStore({ previousImageId: "img-stored" })
+    const store = fakeStore()
     const summary = await syncOfficialImages(store, {
       sourceId: SOURCE_ID,
       page: { ...page, html: `<html><body><ul>${cards}</ul></body></html>` },
       offers,
     })
 
+    expect(MAX_IMAGE_DOWNLOADS_PER_SCAN).toBe(1)
     expect(store.fetchAndStore).toHaveBeenCalledTimes(Math.min(summary.matched, MAX_IMAGE_DOWNLOADS_PER_SCAN))
     if (summary.matched > MAX_IMAGE_DOWNLOADS_PER_SCAN) {
       expect(Object.values(summary.outcomes)).toContain("download_cap")
-      expect(store.setOfferImage).toHaveBeenCalledWith(SOURCE_ID, expect.any(String), "img-stored")
     }
+    expect(store.setOfferImage).not.toHaveBeenCalled()
   })
 
   it("builds matching input from fresh candidates using only promotion-specific URLs", () => {
@@ -298,7 +310,7 @@ describe("official image discovery diagnostics", () => {
     expect(summary.offersConsidered).toBe(2)
     expect(summary.matched).toBe(2)
     expect(summary.observationsSaved).toBe(2)
-    expect(summary.downloaded).toBe(2)
+    expect(summary.downloaded).toBe(1)
     expect(summary.stopReason).toBeNull()
   })
 

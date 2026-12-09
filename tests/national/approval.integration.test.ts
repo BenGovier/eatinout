@@ -356,7 +356,7 @@ describe("candidate approval", () => {
     expect(published.status).toBe(422)
     expect(published.body.success).toBe(false)
     expect(published.body.readiness?.ready).toBe(false)
-    expect(published.body.message).toMatch(/Upload and save the main offer image/)
+    expect(published.body.message).not.toMatch(/offer image/i)
     expect(published.body.message).toMatch(/Add terms and conditions/)
     expect((await offerRow(approved.body.offer_id!)).publication_status).toBe("draft")
 

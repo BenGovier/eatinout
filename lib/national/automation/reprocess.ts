@@ -184,15 +184,11 @@ export async function reprocessCandidate(deps: ReprocessDeps, input: { candidate
     lifecycleMonitoring: datesOptional(settings),
   })
   if (candidate.matched_offer_id) blockers.unshift("possible_manual_duplicate")
-  // Same image rule as automatic publication: official artwork only when authorised and matched; otherwise none.
-  const imageUrl = await deps.store
-    .prepareImage({ brand, source, offer, offerKey: candidate.offer_key })
-    .catch(() => null)
+  // Offers never carry their own image; automation imagery serves only the merchant's main image.
   if (!settings.auto_publication_enabled) blockers.push("auto_publication_disabled")
 
   const outstanding = [...new Set(blockers)]
   const reasons: unknown[] = outstanding.slice(0, 20)
-  if (imageUrl && imageUrl.length <= 1000) reasons.push({ artwork_url: imageUrl })
   const automation = {
     automation_status: outstanding.length > 0 ? ("exception" as const) : null,
     automation_reasons: reasons,
