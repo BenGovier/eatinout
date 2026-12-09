@@ -37,6 +37,53 @@ type SourceScan = {
   started_at: string
   finished_at: string | null
   source: { id: string; url: string; label: string | null; brand: { id: string; name: string } | null } | null
+  visual_summary?: VisualSummary | null
+}
+
+type VisualSummary = {
+  considered: number
+  read: number
+  cached: number
+  unavailable: number
+  unread: number
+  overflow: number
+  budgetExhausted: boolean
+  screenshot: "not_needed" | "read" | "no_text" | "failed" | "skipped"
+  incomplete: boolean
+}
+
+const SCREENSHOT_LABEL: Record<VisualSummary["screenshot"], string | null> = {
+  not_needed: null,
+  read: "Screenshot read",
+  no_text: "Screenshot had no offer text",
+  failed: "Screenshot failed",
+  skipped: "Screenshot skipped",
+}
+
+function ImageFeedback({ summary }: { summary: VisualSummary | null | undefined }) {
+  if (!summary) return <span className="text-muted-foreground">Not recorded</span>
+  const notes = [
+    summary.unavailable ? `${summary.unavailable} could not be downloaded` : null,
+    summary.unread ? `${summary.unread} not read` : null,
+    summary.overflow ? `${summary.overflow} over the limit` : null,
+    summary.budgetExhausted ? "AI budget used up" : null,
+    SCREENSHOT_LABEL[summary.screenshot],
+  ].filter(Boolean)
+  return (
+    <div className="flex flex-col gap-1 text-xs">
+      <span className="tabular-nums">
+        {summary.considered === 0
+          ? "No promotional images"
+          : `${summary.read + summary.cached} of ${summary.considered} read${summary.cached ? ` (${summary.cached} cached)` : ""}`}
+      </span>
+      {notes.length ? <span className="text-muted-foreground">{notes.join(" · ")}</span> : null}
+      {summary.incomplete ? (
+        <Badge variant="outline" className="w-fit">
+          Incomplete
+        </Badge>
+      ) : null}
+    </div>
+  )
 }
 
 type HistoryResponse = { runs: Run[]; scans: SourceScan[] }
@@ -185,6 +232,7 @@ export function ScanHistory() {
                       <TableHead>Source</TableHead>
                       <TableHead>Scan</TableHead>
                       <TableHead>Extraction</TableHead>
+                      <TableHead>Images</TableHead>
                       <TableHead className="text-right">New</TableHead>
                       <TableHead className="text-right">Changed</TableHead>
                       <TableHead className="text-right">Duplicates</TableHead>
@@ -207,6 +255,9 @@ export function ScanHistory() {
                           </div>
                         </TableCell>
                         <TableCell>{scan.extraction_status ? <StatusBadge status={scan.extraction_status} /> : <span className="text-muted-foreground">Not run</span>}</TableCell>
+                        <TableCell className="min-w-44">
+                          <ImageFeedback summary={scan.visual_summary} />
+                        </TableCell>
                         <TableCell className="text-right tabular-nums">{scan.candidates_new ?? 0}</TableCell>
                         <TableCell className="text-right tabular-nums">{scan.candidates_changed ?? 0}</TableCell>
                         <TableCell className="text-right tabular-nums">{scan.candidates_duplicate ?? 0}</TableCell>
