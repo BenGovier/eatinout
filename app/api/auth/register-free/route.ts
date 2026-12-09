@@ -59,7 +59,8 @@ export async function POST(req: NextRequest) {
 
     if (
       !isNonEmptyString(firstName) ||
-      !isNonEmptyString(lastName) ||
+      // Free accounts don't ask for a last name; it is stored as empty text.
+      (lastName !== undefined && lastName !== null && typeof lastName !== "string") ||
       !isNonEmptyString(email) ||
       typeof password !== "string" ||
       password.length === 0 ||
@@ -94,7 +95,7 @@ export async function POST(req: NextRequest) {
     }
 
     const trimmedFirstName = firstName.trim();
-    const trimmedLastName = lastName.trim();
+    const trimmedLastName = typeof lastName === "string" ? lastName.trim().slice(0, 255) : "";
     const trimmedZipCode = zipCode.trim();
     const trimmedMobile = normalizedMobile;
     // Same normalisation as the existing registration endpoint, plus trim
@@ -258,7 +259,7 @@ export async function POST(req: NextRequest) {
       const stripe = new Stripe(stripeSecretKey);
       const customer = await stripe.customers.create({
         email: user.email,
-        name: `${user.firstName} ${user.lastName}`,
+        name: [user.firstName, user.lastName].filter(Boolean).join(" "),
         metadata: { userId: user._id, registrationType: "free" },
       });
       const { error: stripeSaveError } = await supabaseAdmin

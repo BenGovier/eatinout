@@ -7,8 +7,8 @@ import { MERCHANT_SLUG_PATTERN } from "@/lib/national/merchants"
 
 export const dynamic = "force-dynamic"
 
-// Registration completion and claims are recorded server-side where they happen; only browser-only moments come here.
-const CLIENT_EVENT_TYPES = ["merchant_view", "offer_click", "registration_started"] as const
+// Claims are recorded by the claim endpoint. registration_completed is only accepted from a signed-in session.
+const CLIENT_EVENT_TYPES = ["merchant_view", "offer_click", "registration_started", "registration_completed"] as const
 type ClientEventType = (typeof CLIENT_EVENT_TYPES)[number]
 
 const NO_STORE = { "Cache-Control": "no-store" }
@@ -65,11 +65,13 @@ export async function POST(request: Request) {
     }
 
     const cookieStore = await cookies()
+    const userId = optionalUserId(cookieStore.get("auth_token")?.value)
+    if (type === "registration_completed" && !userId) return accepted()
     await recordMerchantEvent({
       type: type as ClientEventType,
       brandId: brand.id,
       offerId: typeof offerId === "string" ? offerId : null,
-      userId: optionalUserId(cookieStore.get("auth_token")?.value),
+      userId,
     })
   } catch (error) {
     console.error("[big-brands/events] Failed:", error instanceof Error ? error.message : "unknown error")

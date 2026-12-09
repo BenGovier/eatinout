@@ -2,7 +2,12 @@
 // No tracking cookie is set: pre-registration events are anonymous, and attribution after sign-up
 // is carried by the selected merchant and offer in the return URL.
 
-export type BigBrandsClientEvent = "merchant_view" | "offer_click" | "registration_started" | "offer_claim"
+export type BigBrandsClientEvent =
+  | "merchant_view"
+  | "offer_click"
+  | "registration_started"
+  | "registration_completed"
+  | "offer_claim"
 
 export function trackBigBrandsEvent(type: BigBrandsClientEvent, merchantSlug: string, offerId?: string) {
   if (typeof window === "undefined") return

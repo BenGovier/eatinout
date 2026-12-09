@@ -9,6 +9,7 @@ import { EmailOtpStep } from "@/components/auth/email-otp-step"
 import { MembershipSelector, type BillingOption, type MembershipPlan } from "@/components/auth/membership-selector"
 import { passwordByteLength, requestEmailCode } from "@/lib/email-verification-client"
 import { MOBILE_NUMBER_ERROR, normalizeOptionalMobile } from "@/lib/mobile-number"
+import { trackBigBrandsEvent } from "@/lib/national/track-client"
 import { getSafeReturnUrl } from "@/lib/safe-return-url"
 
 type JoinFormProps = {
@@ -104,7 +105,7 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
   const isPremium = plan === "premium"
   const passwordsMismatch = confirmPassword.length > 0 && confirmPassword !== password
   const showMismatch = passwordsMismatch && (confirmTouched || submitAttempted)
-  const showConfirmMissing = submitAttempted && confirmPassword.length === 0
+  const showConfirmMissing = isPremium && submitAttempted && confirmPassword.length === 0
   const normalizedMobile = normalizeOptionalMobile(mobile)
   const showMobileError = normalizedMobile === "invalid" && (mobileTouched || submitAttempted)
 
@@ -149,7 +150,8 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
     setFormError(null)
     setSubmitAttempted(true)
     const trimmedEmail = email.trim().toLowerCase()
-    if (!firstName.trim() || !lastName.trim() || !trimmedEmail || !password || !confirmPassword || !zipCode.trim()) {
+    const missingPremiumField = isPremium && (!lastName.trim() || !confirmPassword)
+    if (!firstName.trim() || !trimmedEmail || !password || !zipCode.trim() || missingPremiumField) {
       setFormError("Please fill in all required fields.")
       return
     }
@@ -165,11 +167,11 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
       setFormError("Password is too long. Please use a shorter password.")
       return
     }
-    if (confirmPassword !== password) {
+    if (isPremium && confirmPassword !== password) {
       document.getElementById("join-confirm-password")?.focus()
       return
     }
-    if (normalizedMobile === "invalid") {
+    if (isPremium && normalizedMobile === "invalid") {
       document.getElementById("join-mobile")?.focus()
       return
     }
@@ -193,10 +195,10 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
   const registerAccount = async (verificationPass: string) => {
     const details = {
       firstName: firstName.trim(),
-      lastName: lastName.trim(),
+      lastName: isPremium ? lastName.trim() : "",
       email,
       password,
-      mobile: normalizedMobile === "invalid" ? null : normalizedMobile,
+      mobile: !isPremium || normalizedMobile === "invalid" ? null : normalizedMobile,
       zipCode: zipCode.trim().toUpperCase(),
       acceptedTerms: agreeToTerms,
       marketingEmailConsent,
@@ -233,7 +235,12 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
 
       sessionStorage.removeItem("selectedPriceId")
       dataLayer?.push({ event: "free_signup_complete" })
-      window.location.assign(getSafeReturnUrl(returnUrl))
+      const destination = getSafeReturnUrl(returnUrl)
+      const merchantMatch = /^\/big-brands\/merchant\/([a-z0-9-]+)\?(?:.*&)?offer=([^&#]+)/.exec(destination)
+      if (merchantMatch) {
+        trackBigBrandsEvent("registration_completed", merchantMatch[1], decodeURIComponent(merchantMatch[2]))
+      }
+      window.location.assign(destination)
     } catch (error) {
       creatingRef.current = false
       throw error
@@ -291,7 +298,7 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
             )}
 
             <form onSubmit={handleDetailsSubmit} className="flex flex-col gap-3.5" noValidate>
-              <div className="grid grid-cols-2 gap-3">
+              <div className={isPremium ? "grid grid-cols-2 gap-3" : "flex flex-col"}>
                 <Field id="join-first-name" label="First name">
                   <input
                     id="join-first-name"
@@ -303,17 +310,19 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
                     required
                   />
                 </Field>
-                <Field id="join-last-name" label="Last name">
-                  <input
-                    id="join-last-name"
-                    autoComplete="family-name"
-                    value={lastName}
-                    onChange={(e) => setLastName(e.target.value)}
-                    className={inputClassName}
-                    maxLength={255}
-                    required
-                  />
-                </Field>
+                {isPremium && (
+                  <Field id="join-last-name" label="Last name">
+                    <input
+                      id="join-last-name"
+                      autoComplete="family-name"
+                      value={lastName}
+                      onChange={(e) => setLastName(e.target.value)}
+                      className={inputClassName}
+                      maxLength={255}
+                      required
+                    />
+                  </Field>
+                )}
               </div>
 
               <Field id="join-email" label="Email address">
@@ -357,6 +366,8 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
                 </p>
               </Field>
 
+              {isPremium && (
+              <>
               <Field id="join-confirm-password" label="Confirm password">
                 <div className="relative">
                   <input
@@ -406,6 +417,8 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
                   </p>
                 )}
               </Field>
+              </>
+              )}
 
               <Field id="join-postcode" label="Postcode">
                 <input
