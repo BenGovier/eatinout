@@ -2,7 +2,7 @@ import { cookies } from "next/headers"
 import { NextResponse } from "next/server"
 import jwt from "jsonwebtoken"
 import { OFFER_ID_PATTERN, hasText, isOfferLive } from "@/lib/national/public-offer-rules"
-import { VISITOR_COOKIE, recordMerchantEvent } from "@/lib/national/merchant-events"
+import { recordMerchantEvent } from "@/lib/national/merchant-events"
 
 export const dynamic = "force-dynamic"
 
@@ -144,7 +144,6 @@ export async function POST(_request: Request, { params }: { params: Promise<{ of
       brandId: brand.id,
       offerId: offer.id,
       userId: user.id,
-      visitorId: cookieStore.get(VISITOR_COOKIE)?.value,
     })
 
     return respond(200, {
