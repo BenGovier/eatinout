@@ -4,6 +4,7 @@ import { firecrawlScrape } from "./firecrawl"
 import { openaiExtract } from "./openai"
 import { defaultResolver } from "./target-safety"
 import { providerConfig } from "./provider-config"
+import { supabaseTranscriptionStore } from "./visual-extraction"
 import {
   authorizeApiDispatch,
   automationMasterSwitchOn,
@@ -376,6 +377,10 @@ async function runScan(
         maxInputTokensPerExtraction: settings.data.max_input_tokens_per_extraction,
         maxOutputTokensPerExtraction: settings.data.max_output_tokens_per_extraction,
       },
+      visual:
+        overrides.visual !== undefined
+          ? overrides.visual
+          : { fetch, transcriptions: supabaseTranscriptionStore(db) },
     }
     const now = overrides.now ?? (() => new Date())
     const autoDeps = settings.data.auto_publication_enabled && !options.reprocess

@@ -207,6 +207,11 @@ export function discoverPageImagesWithDiagnostics(input: {
   policy: ImageHostPolicy
   /** Also keep images with no promotion context (method `content`). Offer analysis only. */
   includeContentImages?: boolean
+  /**
+   * Accept images on any https host. Offer analysis only: those images are read, never stored or republished, so
+   * the host policy (which governs republication) does not apply. Downloads still check for public addresses.
+   */
+  anyHost?: boolean
 }): ImageDiscoveryDiagnostics {
   const found = new Map<string, DiscoveredImage>()
   const seen = new Set<string>()
@@ -219,7 +224,7 @@ export function discoverPageImagesWithDiagnostics(input: {
       return
     }
     if (isGenericAsset(image.url)) return
-    if (!imageHostAllowed(host, input.policy)) {
+    if (!input.anyHost && !imageHostAllowed(host, input.policy)) {
       if (unrecognised.size < MAX_REPORTED_HOSTS) unrecognised.add(host)
       return
     }

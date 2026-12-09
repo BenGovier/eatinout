@@ -27,6 +27,25 @@ import {
 import type { DispatchResult, ReserveInput, ReserveResult, SettleResult } from "./jobs"
 import { emptyImageSyncSummary, offersFromCandidates, type ImagePage, type ImageSyncSummary } from "./image-sync"
 import type { OfferForMatching } from "./official-images"
+import sharp from "sharp"
+import {
+  ANALYSIS_MIN_EDGE,
+  downloadAnalysisImage,
+  imageTextSections,
+  prepareAnalysisImage,
+  selectAnalysisImages,
+  sha256Buffer,
+  sliceScreenshot,
+  transcribeImages,
+  transcriptionKey,
+  TRANSCRIPTION_OUTPUT_SCHEMA,
+  TRANSCRIPTION_SYSTEM_PROMPT,
+  visualSourceFor,
+  type AnalysisImage,
+  type TranscriptionStore,
+  type VisionCall,
+  type VisualSource,
+} from "./visual-extraction"
 
 export type ScanSource = {
   id: string
@@ -98,6 +117,31 @@ export type PipelineDeps = {
   resolve: HostResolver
   config: ProviderConfig
   limits: { maxInputTokensPerExtraction: number; maxOutputTokensPerExtraction: number }
+  /**
+   * Visual offer extraction (reading promotional artwork). Absent or null: the scan reads page text only, exactly
+   * as before. `transcriptions` caches readings by image content hash; null disables the cache.
+   */
+  visual?: { fetch: typeof fetch; transcriptions: TranscriptionStore | null } | null
+}
+
+/** What the visual step did for one scan. Reported in the run summary and logs. */
+export type VisualSummary = {
+  /** Images selected for reading (after ranking and the per-page cap). */
+  considered: number
+  /** Read in this scan. */
+  read: number
+  /** Reused from the transcription cache, at no AI cost. */
+  cached: number
+  /** Could not be downloaded or decoded. */
+  unavailable: number
+  /** Downloaded but not read (request failed, budget exhausted, invalid or truncated output). */
+  unread: number
+  /** Candidate images beyond the per-page cap, not considered. */
+  overflow: number
+  budgetExhausted: boolean
+  screenshot: "not_needed" | "read" | "no_text" | "failed" | "skipped"
+  /** Some promotional imagery could not be read, so absent offers are not treated as withdrawn. */
+  incomplete: boolean
 }
 
 export type SourceScanSummary = {
@@ -123,6 +167,8 @@ export type SourceScanSummary = {
   check?: LifecycleCheck
   /** Offers paused as withdrawn by this source's lifecycle check. */
   withdrawn?: number
+  /** Visual offer extraction results; absent when the visual step is not wired in or the scrape failed. */
+  visual?: VisualSummary
 }
 
 /**
@@ -307,6 +353,7 @@ export async function scanSource(
   const expected = { url: source.url, allowed_host: source.allowed_host, brand_id: source.brand_id, verified_at: source.verified_at }
   let imagePage: ImagePage | null = null
   let imageOffers: OfferForMatching[] | null = null
+  let visualSummary: VisualSummary | undefined
 
   const record = async (
     partial: Omit<RecordExtractionInput, "runId" | "leaseOwner" | "sourceId" | "expected" | "candidates"> & {
@@ -366,6 +413,7 @@ export async function scanSource(
       ...(input.reprocess ? { reprocessMatch: reprocessMatch ?? null } : {}),
       ...(check ? { check } : {}),
       ...(withdrawn ? { withdrawn } : {}),
+      ...(visualSummary ? { visual: visualSummary } : {}),
     }
   }
   const fail = (errorCode: string, httpStatus: number | null = null, errorMessage: string | null = null) =>
@@ -444,16 +492,34 @@ export async function scanSource(
       truncated: Boolean(fetched && fetched.length > LINKED_PAGE_MAX_CHARS),
     })
   }
+  // ---- Promotional images (reading only) ------------------------------------------------------------
+  // Downloaded before change detection so new artwork is noticed even when the page text is unchanged. Downloads
+  // cost no provider budget; only reading an image the cache does not already hold does.
+  const visual = deps.visual ? await prepareVisualImages(deps, deps.visual, imagePage) : null
+
   // Change detection covers the promotion terms as well as the offer page, so a terms-only change (for example a
   // new expiry date) is extracted again. With no terms links the fingerprint is the offer page's, as before.
-  const fingerprint =
-    termsPages.length === 0
-      ? contentFingerprint(normalised)
-      : contentFingerprint(
-          [normalised, ...termsPages.map((page) => `${page.url}\n${page.markdown ? normaliseContent(page.markdown) : "unavailable"}`)].join("\n---\n"),
-        )
+  // Promotional images are identified by content hash (unavailable ones by URL), so changed artwork with the same
+  // URL is detected too. A page with no promotional images keeps exactly its previous fingerprint.
+  const fingerprintParts = [
+    normalised,
+    ...termsPages.map((page) => `${page.url}\n${page.markdown ? normaliseContent(page.markdown) : "unavailable"}`),
+  ]
+  if (visual && visual.images.length > 0) {
+    fingerprintParts.push(
+      `images:\n${visual.images
+        .map((image) => (image.sha256 ? `sha256:${image.sha256}` : `unavailable:${image.url}`))
+        .sort()
+        .join("\n")}`,
+    )
+  }
+  const fingerprint = fingerprintParts.length === 1 ? contentFingerprint(normalised) : contentFingerprint(fingerprintParts.join("\n---\n"))
+  // An image downloaded but not yet read (new artwork, or a reading lost to an earlier budget stop) always gets a
+  // fresh attempt, even when the fingerprint matches.
+  const unreadImages = visual?.images.some((image) => image.status === "unread") ?? false
 
-  if (source.last_extraction_status === "succeeded" && source.last_extracted_content_hash === fingerprint) {
+  if (source.last_extraction_status === "succeeded" && source.last_extracted_content_hash === fingerprint && !unreadImages) {
+    if (visual) visualSummary = summariseVisual(visual, false, "not_needed")
     return record({
       scanStatus: "unchanged",
       httpStatus: scraped.siteStatus,
@@ -477,84 +543,311 @@ export async function scanSource(
     })
 
   // ---- OpenAI ----------------------------------------------------------------------------------
-  if (!config.openaiApiKey) return changedButNotExtracted("provider_not_configured", "skipped")
+  if (!config.openaiApiKey) {
+    if (visual) visualSummary = summariseVisual(visual, false, "skipped")
+    return changedButNotExtracted("provider_not_configured", "skipped")
+  }
+  const openaiKey = config.openaiApiKey
+
+  const visionCall: VisionCall = async ({ images, user, estimatedInputTokens, idempotencyKey }) => {
+    const maxOutputTokens = deps.limits.maxOutputTokensPerExtraction
+    const reservation = await store.reserve({
+      provider: "openai",
+      idempotencyKey,
+      scanRunId: runId,
+      sourceId: source.id,
+      estimatedInputTokens,
+      maxOutputTokens,
+      estimatedCostPence: openaiCostPence(config, estimatedInputTokens, maxOutputTokens),
+    })
+    if (!reservation.allowed || !reservation.usageId) return { kind: "denied" }
+    const auth = await store.authorize(reservation.usageId, leaseOwner)
+    if (!auth.allowed) {
+      await store.settle(reservation.usageId, { kind: "released" })
+      return { kind: "denied" }
+    }
+    const out = await deps.extract({
+      apiKey: openaiKey,
+      model: config.openaiModel,
+      system: TRANSCRIPTION_SYSTEM_PROMPT,
+      user,
+      schema: TRANSCRIPTION_OUTPUT_SCHEMA,
+      schemaName: "national_image_transcription",
+      maxOutputTokens,
+      images,
+    })
+    if (out.kind === "not_charged") {
+      await store.settle(reservation.usageId, { kind: "committed", provider: "openai", costPence: 0, inputTokens: 0, outputTokens: 0 })
+      return { kind: "failed" }
+    }
+    if (out.kind === "unknown") {
+      unsettled.push(reservation.usageId)
+      return { kind: "failed" }
+    }
+    await store.settle(reservation.usageId, {
+      kind: "committed",
+      provider: "openai",
+      costPence: openaiCostPence(config, out.inputTokens, out.outputTokens),
+      inputTokens: out.inputTokens,
+      outputTokens: out.outputTokens,
+    })
+    if (out.refusal || out.truncated) return { kind: "failed" }
+    return { kind: "ok", content: out.content }
+  }
+
+  // ---- Reading promotional images ----------------------------------------------------------------
+  let budgetExhausted = false
+  if (visual && visual.images.some((image) => image.status === "unread")) {
+    const result = await transcribeImages(visual.images, {
+      pageUrl,
+      model: config.openaiModel,
+      call: visionCall,
+      keyPrefix: `vision:${runId}:${source.id}`,
+    })
+    budgetExhausted = result.budgetExhausted
+    if (deps.visual?.transcriptions && result.newReadings.length > 0) {
+      try {
+        await deps.visual.transcriptions.save(
+          result.newReadings.map((image) => ({
+            key: transcriptionKey(image.sha256!, config.openaiModel),
+            contentSha256: image.sha256!,
+            model: config.openaiModel,
+            readable: image.transcription!.readable,
+            text: image.transcription!.text,
+          })),
+        )
+      } catch (error) {
+        console.warn("[national-automation] transcription_cache_save_failed", {
+          source_id: source.id,
+          message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
+        })
+      }
+    }
+  }
+  const visualSources: VisualSource[] = (visual?.images ?? [])
+    .filter((image) => image.status === "read" && image.transcription?.readable && image.transcription.text)
+    .map((image) => ({ imageUrl: image.url, pageUrl, text: image.transcription!.text, kind: "image" as const }))
+  // Any promotional image left unread means offers shown only in artwork may be missing from this extraction.
+  const imagesIncomplete = Boolean(
+    visual && (visual.overflow > 0 || budgetExhausted || visual.images.some((image) => image.status !== "read")),
+  )
+
+  // ---- Screenshot fallback ----------------------------------------------------------------------
+  let screenshotState: VisualSummary["screenshot"] = "not_needed"
+  const readScreenshot = async (): Promise<void> => {
+    if (!deps.visual || !config.firecrawlApiKey || budgetExhausted) {
+      screenshotState = "skipped"
+      return
+    }
+    const shotReservation = await store.reserve({
+      provider: "firecrawl",
+      idempotencyKey: `scrape:${runId}:${source.id}:screenshot`,
+      scanRunId: runId,
+      sourceId: source.id,
+      estimatedCredits: FIRECRAWL_CREDITS_RESERVED_PER_SCRAPE,
+      estimatedCostPence: firecrawlCostPence(config, FIRECRAWL_CREDITS_RESERVED_PER_SCRAPE),
+    })
+    if (!shotReservation.allowed || !shotReservation.usageId) {
+      budgetExhausted = true
+      screenshotState = "skipped"
+      return
+    }
+    const shotAuth = await store.authorize(shotReservation.usageId, leaseOwner)
+    if (!shotAuth.allowed) {
+      await store.settle(shotReservation.usageId, { kind: "released" })
+      screenshotState = "skipped"
+      return
+    }
+    const shot = await deps.scrape({ url: target.url, apiKey: config.firecrawlApiKey, screenshot: true })
+    if (shot.kind === "not_charged") {
+      await store.settle(shotReservation.usageId, { kind: "committed", provider: "firecrawl", costPence: 0, credits: 0 })
+      screenshotState = "failed"
+      return
+    }
+    if (shot.kind === "unknown") {
+      unsettled.push(shotReservation.usageId)
+      screenshotState = "failed"
+      return
+    }
+    await store.settle(shotReservation.usageId, {
+      kind: "committed",
+      provider: "firecrawl",
+      costPence: firecrawlCostPence(config, shot.credits),
+      credits: shot.credits,
+    })
+    // The screenshot must be of the approved page; a redirect elsewhere is not the brand's page.
+    if (shot.finalUrl) {
+      const landed = await checkTarget(shot.finalUrl, source.allowed_host, deps.resolve)
+      if (!landed.ok) {
+        screenshotState = "failed"
+        return
+      }
+    }
+    const buffer = shot.screenshotUrl ? await downloadAnalysisImage(shot.screenshotUrl, { fetch: deps.visual.fetch, resolve: deps.resolve }) : null
+    const sliced = buffer ? await sliceScreenshot(buffer) : null
+    if (!sliced || sliced.slices.length === 0) {
+      screenshotState = "failed"
+      return
+    }
+    const slices: AnalysisImage[] = sliced.slices.map((slice, index) => ({
+      url: `${pageUrl}#screenshot-${index + 1}`,
+      method: "content",
+      alt: null,
+      status: "unread",
+      sha256: null,
+      dataUrl: slice.dataUrl,
+      width: slice.width,
+      height: slice.height,
+      transcription: null,
+      cached: false,
+    }))
+    const result = await transcribeImages(slices, {
+      pageUrl,
+      model: config.openaiModel,
+      call: visionCall,
+      keyPrefix: `vision:${runId}:${source.id}:screenshot`,
+    })
+    if (result.budgetExhausted) budgetExhausted = true
+    if (slices.some((slice) => slice.status !== "read")) {
+      screenshotState = "failed"
+      return
+    }
+    const text = slices
+      .map((slice) => slice.transcription?.text ?? "")
+      .filter(Boolean)
+      .join("\n")
+    if (!text) {
+      screenshotState = "no_text"
+      return
+    }
+    visualSources.push({ imageUrl: `${pageUrl}#screenshot`, pageUrl, text, kind: "screenshot" })
+    screenshotState = "read"
+  }
+
+  // Individual images that could not be read are covered by a screenshot of the whole page, before extraction.
+  if (imagesIncomplete) await readScreenshot()
 
   const brand = await store.brandContext(source.brand_id)
   const overhead = EXTRACTION_SYSTEM_PROMPT.length + buildExtractionUserMessage({ brandName: brand.brandName, pageUrl: target.url, content: "" }).length
-  const pageContent = prepareExtractionContent(
-    scraped.markdown,
-    termsPages,
-    contentBudgetChars(deps.limits.maxInputTokensPerExtraction, overhead),
-  )
-  const user = buildExtractionUserMessage({ brandName: brand.brandName, pageUrl: target.url, content: pageContent })
-  const estimatedInputTokens = estimateTokens(EXTRACTION_SYSTEM_PROMPT) + estimateTokens(user)
   const maxOutputTokens = deps.limits.maxOutputTokensPerExtraction
 
-  const aiReservation = await store.reserve({
-    provider: "openai",
-    idempotencyKey: `extract:${runId}:${source.id}:${fingerprint}`,
-    scanRunId: runId,
-    sourceId: source.id,
-    estimatedInputTokens,
-    maxOutputTokens,
-    estimatedCostPence: openaiCostPence(config, estimatedInputTokens, maxOutputTokens),
-  })
-  if (!aiReservation.allowed || !aiReservation.usageId) return changedButNotExtracted(aiReservation.result, "skipped")
-  const aiUsage = aiReservation.usageId
+  type Extraction =
+    | { ok: true; parsed: Extract<ReturnType<typeof parseAndVerify>, { ok: true }>; mainContent: string; pageContent: string }
+    | { ok: false; code: string; status: "failed" | "skipped" }
 
-  const aiAuth = await store.authorize(aiUsage, leaseOwner)
-  if (!aiAuth.allowed) {
-    await store.settle(aiUsage, { kind: "released" })
-    return changedButNotExtracted(aiAuth.result, "skipped")
+  // Image readings follow the page text as labelled sections, so their quotes can be verified like page text.
+  const extractWith = async (sources: VisualSource[], attempt: string): Promise<Extraction> => {
+    const sections = [
+      ...imageTextSections(
+        sources.filter((item) => item.kind === "image").map((item) => ({ url: item.imageUrl, text: item.text })),
+        pageUrl,
+      ),
+      ...imageTextSections(
+        sources.filter((item) => item.kind === "screenshot").map((item) => ({ url: item.imageUrl, text: item.text })),
+        pageUrl,
+        "a screenshot of the page",
+      ),
+    ]
+    const mainContent = sections.length > 0 ? [scraped.markdown, ...sections].join("\n\n---\n\n") : scraped.markdown
+    const pageContent = prepareExtractionContent(mainContent, termsPages, contentBudgetChars(deps.limits.maxInputTokensPerExtraction, overhead))
+    const user = buildExtractionUserMessage({ brandName: brand.brandName, pageUrl: target.url, content: pageContent })
+    const estimatedInputTokens = estimateTokens(EXTRACTION_SYSTEM_PROMPT) + estimateTokens(user)
+
+    const aiReservation = await store.reserve({
+      provider: "openai",
+      idempotencyKey: `extract:${runId}:${source.id}:${fingerprint}${attempt}`,
+      scanRunId: runId,
+      sourceId: source.id,
+      estimatedInputTokens,
+      maxOutputTokens,
+      estimatedCostPence: openaiCostPence(config, estimatedInputTokens, maxOutputTokens),
+    })
+    if (!aiReservation.allowed || !aiReservation.usageId) return { ok: false, code: aiReservation.result, status: "skipped" }
+    const aiUsage = aiReservation.usageId
+
+    const aiAuth = await store.authorize(aiUsage, leaseOwner)
+    if (!aiAuth.allowed) {
+      await store.settle(aiUsage, { kind: "released" })
+      return { ok: false, code: aiAuth.result, status: "skipped" }
+    }
+
+    const extracted = await deps.extract({
+      apiKey: openaiKey,
+      model: config.openaiModel,
+      system: EXTRACTION_SYSTEM_PROMPT,
+      user,
+      schema: OPENAI_OUTPUT_SCHEMA,
+      maxOutputTokens,
+    })
+    if (extracted.kind === "not_charged") {
+      await store.settle(aiUsage, { kind: "committed", provider: "openai", costPence: 0, inputTokens: 0, outputTokens: 0 })
+      return { ok: false, code: extracted.code, status: "failed" }
+    }
+    if (extracted.kind === "unknown") {
+      unsettled.push(aiUsage)
+      return { ok: false, code: extracted.code, status: "failed" }
+    }
+    await store.settle(aiUsage, {
+      kind: "committed",
+      provider: "openai",
+      costPence: openaiCostPence(config, extracted.inputTokens, extracted.outputTokens),
+      inputTokens: extracted.inputTokens,
+      outputTokens: extracted.outputTokens,
+    })
+    if (extracted.refusal) return { ok: false, code: "ai_refused", status: "failed" }
+    if (extracted.truncated) return { ok: false, code: "ai_output_truncated", status: "failed" }
+
+    const parsed = parseAndVerify(extracted.content, {
+      brandId: source.brand_id,
+      normalisedContent: sections.length > 0 ? normaliseContent(mainContent) : normalised,
+      rawContent: mainContent,
+      allowedHost: source.allowed_host,
+      pageUrl,
+      links,
+      termsPages,
+    })
+    if (!parsed.ok) return { ok: false, code: parsed.code, status: "failed" }
+    return { ok: true, parsed, mainContent, pageContent }
   }
 
-  const extracted = await deps.extract({
-    apiKey: config.openaiApiKey,
-    model: config.openaiModel,
-    system: EXTRACTION_SYSTEM_PROMPT,
-    user,
-    schema: OPENAI_OUTPUT_SCHEMA,
-    maxOutputTokens,
-  })
-  if (extracted.kind === "not_charged") {
-    await store.settle(aiUsage, { kind: "committed", provider: "openai", costPence: 0, inputTokens: 0, outputTokens: 0 })
-    return changedButNotExtracted(extracted.code, "failed")
+  let extraction = await extractWith(visualSources, "")
+  // No offers in the text or the images read: a screenshot may still show artwork the page markup hides.
+  if (extraction.ok && extraction.parsed.candidates.length === 0 && visual && screenshotState === "not_needed") {
+    await readScreenshot()
+    // readScreenshot updates the state inside its closure, which TypeScript's narrowing cannot see.
+    if ((screenshotState as VisualSummary["screenshot"]) === "read") {
+      const retry = await extractWith(visualSources, ":screenshot")
+      // A failed retry keeps the first, valid (empty) result rather than discarding it.
+      if (retry.ok) extraction = retry
+    }
   }
-  if (extracted.kind === "unknown") {
-    unsettled.push(aiUsage)
-    return changedButNotExtracted(extracted.code, "failed")
-  }
-  await store.settle(aiUsage, {
-    kind: "committed",
-    provider: "openai",
-    costPence: openaiCostPence(config, extracted.inputTokens, extracted.outputTokens),
-    inputTokens: extracted.inputTokens,
-    outputTokens: extracted.outputTokens,
-  })
-  if (extracted.refusal) return changedButNotExtracted("ai_refused", "failed")
-  if (extracted.truncated) return changedButNotExtracted("ai_output_truncated", "failed")
+  if (visual) visualSummary = summariseVisual(visual, budgetExhausted, screenshotState)
+  if (!extraction.ok) return changedButNotExtracted(extraction.code, extraction.status)
+  const { parsed, mainContent, pageContent } = extraction
 
-  const parsed = parseAndVerify(extracted.content, {
-    brandId: source.brand_id,
-    normalisedContent: normalised,
-    rawContent: scraped.markdown,
-    allowedHost: source.allowed_host,
-    pageUrl,
-    links,
-    termsPages,
-  })
-  if (!parsed.ok) return changedButNotExtracted(parsed.code, "failed")
-
-  const candidates = reconcileOfferKeys(parsed.candidates, brand.knownOffers)
+  const textOnly = [scraped.markdown, ...termsPages.map((page) => page.markdown ?? "")].join("\n")
+  const candidates = dedupeCandidates(reconcileOfferKeys(parsed.candidates, brand.knownOffers))
     .slice(0, 25)
     .map((candidate) => withPreviousDates(candidate, brand.verifiedDates?.[candidate.offerKey]))
-    .map((candidate) => ({
-      offer_key: candidate.offerKey,
-      content_hash: candidate.contentHash,
-      matched_offer_id: matchManualOffer(candidate.extracted.title, brand.manualOffers),
-      extracted: candidate.extracted,
-      evidence: candidate.evidence,
-    }))
+    .map((candidate) => {
+      const origin = visualSourceFor(candidate.evidence, visualSources, textOnly)
+      const evidence = origin
+        ? {
+            ...candidate.evidence,
+            source_image_url: origin.imageUrl,
+            source_page_url: origin.pageUrl,
+            source_image_text: origin.text.slice(0, 1000),
+            source_kind: origin.kind,
+          }
+        : candidate.evidence
+      return {
+        offer_key: candidate.offerKey,
+        content_hash: candidate.contentHash,
+        matched_offer_id: matchManualOffer(candidate.extracted.title, brand.manualOffers),
+        extracted: candidate.extracted,
+        evidence,
+      }
+    })
 
   const reprocessTarget = input.reprocess
   const match = reprocessTarget
@@ -578,9 +871,124 @@ export async function scanSource(
     match,
     {
       mode: "extracted",
-      // The main page leads the extraction content, so it was read in full only if the content starts with all of it.
-      complete: pageContent.startsWith(scraped.markdown) && parsed.candidates.length <= 25,
+      // The main page leads the extraction content, so it was read in full only if the content starts with all of
+      // it. Unread promotional imagery also makes the check incomplete, so an offer shown only in artwork that could
+      // not be read is never treated as withdrawn.
+      complete: pageContent.startsWith(mainContent) && parsed.candidates.length <= 25 && !(visualSummary?.incomplete ?? false),
       offerKeys: candidates.map((candidate) => candidate.offer_key),
     },
   )
+}
+
+/** Downloads, hashes and prepares the page's promotional images, and applies cached readings. */
+async function prepareVisualImages(
+  deps: PipelineDeps,
+  visual: NonNullable<PipelineDeps["visual"]>,
+  page: ImagePage,
+): Promise<{ images: AnalysisImage[]; overflow: number }> {
+  const selected = selectAnalysisImages(page)
+  const images: AnalysisImage[] = []
+  const seen = new Set<string>()
+  const queue = [...selected.images]
+  const worker = async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const base = { url: next.url, method: next.method, alt: next.alt, transcription: null, cached: false }
+      const buffer = await downloadAnalysisImage(next.url, { fetch: visual.fetch, resolve: deps.resolve })
+      const prepared = buffer ? await prepareAnalysisImage(buffer) : null
+      if (!buffer || !prepared) {
+        // An image too small to carry text is not promotional artwork; anything else that fails is unavailable.
+        if (buffer && (await tooSmallToRead(buffer))) continue
+        images.push({ ...base, status: "unavailable", sha256: null, dataUrl: null, width: 0, height: 0 })
+        continue
+      }
+      const sha256 = sha256Buffer(buffer)
+      if (seen.has(sha256)) continue
+      seen.add(sha256)
+      images.push({ ...base, status: "unread", sha256, dataUrl: prepared.dataUrl, width: prepared.width, height: prepared.height })
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker))
+
+  if (visual.transcriptions) {
+    const model = deps.config.openaiModel
+    try {
+      const cached = await visual.transcriptions.load(images.filter((image) => image.sha256).map((image) => transcriptionKey(image.sha256!, model)))
+      for (const image of images) {
+        const hit = image.sha256 ? cached.get(transcriptionKey(image.sha256, model)) : undefined
+        if (!hit) continue
+        image.status = "read"
+        image.transcription = hit
+        image.cached = true
+        image.dataUrl = null
+      }
+    } catch (error) {
+      console.warn("[national-automation] transcription_cache_load_failed", {
+        message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
+      })
+    }
+  }
+  // Stable order (selection rank) regardless of download timing.
+  const rank = new Map(selected.images.map((image, index) => [image.url, index]))
+  images.sort((a, b) => (rank.get(a.url) ?? 0) - (rank.get(b.url) ?? 0))
+  return { images, overflow: selected.overflow }
+}
+
+async function tooSmallToRead(buffer: Buffer): Promise<boolean> {
+  try {
+    const meta = await sharp(buffer).metadata()
+    return Boolean(meta.width && meta.height && (meta.width < ANALYSIS_MIN_EDGE || meta.height < ANALYSIS_MIN_EDGE))
+  } catch {
+    return false
+  }
+}
+
+function summariseVisual(
+  visual: { images: AnalysisImage[]; overflow: number },
+  budgetExhausted: boolean,
+  screenshot: VisualSummary["screenshot"],
+): VisualSummary {
+  const count = (fn: (image: AnalysisImage) => boolean) => visual.images.filter(fn).length
+  const unavailable = count((image) => image.status === "unavailable")
+  const unread = count((image) => image.status === "unread")
+  return {
+    considered: visual.images.length,
+    read: count((image) => image.status === "read" && !image.cached),
+    cached: count((image) => image.status === "read" && image.cached),
+    unavailable,
+    unread,
+    overflow: visual.overflow,
+    budgetExhausted,
+    screenshot,
+    incomplete: unavailable > 0 || unread > 0 || visual.overflow > 0 || budgetExhausted,
+  }
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  return a === null || a === undefined || b === null || b === undefined || String(a).toLowerCase() === String(b).toLowerCase()
+}
+
+/**
+ * One candidate per promotion when the same offer was read from both the page text and an image. Exact offer-key
+ * matches always merge; near-identical titles merge only when no stated deal value (label, percentage, price)
+ * conflicts. The candidate with fewer missing fields is kept.
+ */
+export function dedupeCandidates(candidates: VerifiedCandidate[]): VerifiedCandidate[] {
+  const kept: VerifiedCandidate[] = []
+  for (const candidate of candidates) {
+    const words = identityTokens(candidate.extracted.title)
+    const index = kept.findIndex((other) => {
+      if (other.offerKey === candidate.offerKey) return true
+      const a = other.extracted
+      const b = candidate.extracted
+      return (
+        jaccard(identityTokens(a.title), words) >= 0.8 &&
+        sameValue(a.deal_label, b.deal_label) &&
+        sameValue(a.discount_percent, b.discount_percent) &&
+        sameValue(a.promotional_price, b.promotional_price)
+      )
+    })
+    if (index === -1) kept.push(candidate)
+    else if (candidate.extracted.missing_fields.length < kept[index].extracted.missing_fields.length) kept[index] = candidate
+  }
+  return kept
 }
