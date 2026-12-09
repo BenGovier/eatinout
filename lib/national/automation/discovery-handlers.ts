@@ -328,6 +328,11 @@ export async function handleScanNow(req: NextRequest, deps: AutomationDeps = {})
 
 // ---------------------------------------------------------------------------------------------- history
 
+const SCAN_HISTORY_COLUMNS =
+  "id, run_id, source_id, status, extraction_status, http_status, error_code, candidates_new, candidates_changed, candidates_duplicate, started_at, finished_at, source:national_offer_sources(id, url, label, brand:national_brands(id, name))"
+const SCAN_HISTORY_COLUMNS_WITH_VISUAL =
+  "id, run_id, source_id, status, extraction_status, http_status, error_code, candidates_new, candidates_changed, candidates_duplicate, started_at, finished_at, visual_summary, source:national_offer_sources(id, url, label, brand:national_brands(id, name))"
+
 export async function handleScanHistory(req: NextRequest, deps: AutomationDeps = {}) {
   const auth = await authorise(req)
   if ("response" in auth) return auth.response
@@ -335,16 +340,17 @@ export async function handleScanHistory(req: NextRequest, deps: AutomationDeps =
   const sourceId = req.nextUrl.searchParams.get("source_id")
   if (sourceId !== null && !UUID.safeParse(sourceId).success) return json({ success: false, message: "Invalid source" }, 400)
 
-  const baseColumns =
-    "id, run_id, source_id, status, extraction_status, http_status, error_code, candidates_new, candidates_changed, candidates_duplicate, started_at, finished_at, source:national_offer_sources(id, url, label, brand:national_brands(id, name))"
-  const loadScans = (columns: string) => {
-    let query = db.from("national_source_scans").select(columns).order("started_at", { ascending: false }).limit(100)
+  const loadScans = (withVisual: boolean) => {
+    let query = withVisual
+      ? db.from("national_source_scans").select(SCAN_HISTORY_COLUMNS_WITH_VISUAL)
+      : db.from("national_source_scans").select(SCAN_HISTORY_COLUMNS)
+    query = query.order("started_at", { ascending: false }).limit(100)
     if (sourceId) query = query.eq("source_id", sourceId)
     return query
   }
   // visual_summary arrives with the Stage 1 migration; until then the history loads without it.
-  const scans = loadScans(`${baseColumns}, visual_summary`).then((result) =>
-    result.error?.code === "42703" || result.error?.code === "PGRST204" ? loadScans(baseColumns) : result,
+  const scans = loadScans(true).then((result) =>
+    result.error?.code === "42703" || result.error?.code === "PGRST204" ? loadScans(false) : result,
   )
 
   const [runs, scanRows] = await Promise.all([

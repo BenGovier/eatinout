@@ -12,7 +12,7 @@ import { createResend, receivedEvent, signWebhook, TEST_ENV } from "./helpers"
 
 // Hoisted above the imports: lib/auth-admin reads JWT_SECRET when it is first imported.
 vi.hoisted(() => {
-  process.env.JWT_SECRET = "test-jwt-secret"
+  process.env.JWT_SECRET = "test-jwt-secret-for-unit-tests"
 })
 
 const sendViaResend = vi.hoisted(() => vi.fn(async () => ({ id: "resend_sent_1" })))

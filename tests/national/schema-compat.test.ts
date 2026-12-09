@@ -266,8 +266,18 @@ let schema: Schema
 const files = ROOTS.flatMap(listFiles)
 const constants = collectConstants(files)
 
+// Migrations after the shared harness chain; the base events table needs production's columns before 20261213.
+const LATER_MIGRATIONS = [
+  "20261213120000_national_merchant_pages.sql",
+  "20261214120000_national_image_transcriptions.sql",
+  "20261215120000_national_merchant_management.sql",
+]
+const EVENT_COLUMNS_SEED = `alter table public.national_offer_events add column event_type text, add column offer_id text,
+  add column user_id text, add column event_key text, add column occurred_at timestamptz not null default now();`
+
 beforeAll(async () => {
-  const { pg } = await createDatabase("")
+  const { pg } = await createDatabase(EVENT_COLUMNS_SEED)
+  for (const file of LATER_MIGRATIONS) await pg.exec(readFileSync(`${process.cwd()}/supabase/migrations/${file}`, "utf8"))
   const columns = new Map<string, Set<string>>()
   const colRows = await pg.query<{ table_name: string; column_name: string }>(
     `select table_name, column_name from information_schema.columns where table_schema = 'public'`,

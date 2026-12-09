@@ -28,7 +28,7 @@ import { SQL_LINK_METHODS, SQL_NOTE_PATTERN, createFakeStore, makeUser } from ".
 import { TEST_ENV } from "./helpers"
 
 vi.hoisted(() => {
-  process.env.JWT_SECRET = "test-jwt-secret"
+  process.env.JWT_SECRET = "test-jwt-secret-for-unit-tests"
 })
 
 const ORIGIN = "http://localhost:3000"

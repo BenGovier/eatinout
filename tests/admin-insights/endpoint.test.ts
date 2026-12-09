@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 // Hoisted above the imports: lib/auth-admin reads JWT_SECRET when it is first imported.
 vi.hoisted(() => {
-  process.env.JWT_SECRET = "test-jwt-secret"
+  process.env.JWT_SECRET = "test-jwt-secret-for-unit-tests"
 })
 
 const supportConfig = vi.hoisted(() => ({ enabled: true }))
@@ -78,7 +78,7 @@ function fakeDb(tables: Tables, options: { fail?: Record<string, Failure>; rpc?:
   return { db: { from, rpc } as unknown as SupabaseClient, queries, rpc }
 }
 
-function token(claims: Record<string, unknown>, secret = "test-jwt-secret") {
+function token(claims: Record<string, unknown>, secret = "test-jwt-secret-for-unit-tests") {
   return jwt.sign(claims, secret, { expiresIn: "1h" })
 }
 

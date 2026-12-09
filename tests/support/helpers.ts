@@ -13,7 +13,7 @@ export const TEST_ENV = {
   RESEND_INBOUND_API_KEY: "re_test_inbound_key",
   RESEND_WEBHOOK_SECRET: WEBHOOK_SECRET,
   SUPPORT_INBOUND_ADDRESS: INBOUND_ADDRESS,
-  JWT_SECRET: "test-jwt-secret",
+  JWT_SECRET: "test-jwt-secret-for-unit-tests",
   NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co",
   SUPABASE_SERVICE_ROLE_KEY: "service-role-test",
 } as const
