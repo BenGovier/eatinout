@@ -12,6 +12,7 @@ export type PendingCandidate = {
   offer_key: string
   content_hash: string
   matched_offer_id: string | null
+  candidate_kind?: string | null
   extracted: Extracted
   automation_reasons?: unknown
 }
@@ -177,6 +178,8 @@ export async function autoPublishPending(
         lifecycleMonitoring: ctx.lifecycleMonitoring,
       })
       if (candidate.matched_offer_id) blockers.unshift("possible_manual_duplicate")
+      // A new offer without an expiry is first published only after administrator approval.
+      if (!offer.ends_at && (candidate.candidate_kind ?? "new") === "new") blockers.push("undated_requires_approval")
 
       // Offers never carry their own image; automation imagery serves only the merchant's main image.
       if (!ctx.publish) blockers.push("auto_publication_disabled")
@@ -268,7 +271,7 @@ export function supabaseAutoPublishDeps(
     async listPending(sourceId) {
       const { data, error } = await db
         .from("national_offer_candidates")
-        .select("id, offer_key, content_hash, matched_offer_id, extracted, automation_reasons")
+        .select("id, offer_key, content_hash, matched_offer_id, candidate_kind, extracted, automation_reasons")
         .eq("source_id", sourceId)
         .eq("review_status", "pending")
         .order("created_at", { ascending: true })

@@ -126,6 +126,20 @@ describe("mandatory expiry", () => {
 
 describe("one-click review confirmation", () => {
   it("extends the deadline by 7 days and re-shows an offer hidden only for a missed review", async () => {
+    // Restoring visibility revalidates publication requirements, so the fixture must be complete.
+    await pg.query(
+      `update national_brands set status = 'active', logo_url = 'https://cdn.example.com/logo.png'
+       where id = (select brand_id from national_offers where id = 'o-undated')`,
+    )
+    await pg.query(
+      `update national_offers set title = coalesce(nullif(title, ''), 'Offer'), deal_label = '20% off',
+         description = 'A description.', terms = 'Some terms.', starts_at = now() - interval '1 day',
+         redemption_method = 'code' where id = 'o-undated'`,
+    )
+    await pg.query(
+      `insert into national_offer_destinations (offer_id, voucher_code) values ('o-undated', 'SAVE20')
+       on conflict (offer_id) do update set voucher_code = excluded.voucher_code`,
+    )
     await pg.query(`update national_offers set publication_status = 'published' where id = 'o-undated'`)
     await pg.query(`update national_offers set review_due_at = now() - interval '1 minute' where id = 'o-undated'`)
     await pg.query(`select * from national_enforce_offer_deadlines(100)`)

@@ -52,6 +52,10 @@ export async function handleConfirmReview(req: NextRequest, brandId: string, off
         return json({ success: false, code: result.status, message: "This offer has a confirmed end date, so it does not need a review." }, 409)
       case "archived":
         return json({ success: false, code: result.status, message: "Archived offers cannot be confirmed." }, 409)
+      case "merchant_inactive":
+        return json({ success: false, code: result.status, message: "This merchant is not active, so its offers cannot be confirmed." }, 409)
+      case "not_ready":
+        return json({ success: false, code: result.status, message: "This offer no longer meets the publication requirements. Edit it before confirming." }, 409)
       case "not_installed":
         return json(NOT_INSTALLED, 503)
       default:

@@ -17,6 +17,7 @@ export const AUTOMATION_REASON_TEXT: Record<string, string> = {
   expiry_changed: "The expiry date differs from the one verified before, so a person needs to confirm it.",
   expiry_reconfirmation_required: "An expiry date was verified before but could not be found this time.",
   open_ended_requires_monitoring: "The terms say this offer has no fixed end date. Open-ended offers need a person to approve them for now.",
+  undated_requires_approval: "This new offer has no expiry date, so an administrator must approve it before it is first published.",
   terms_page_unavailable: "This offer's terms page could not be read.",
   terms_page_unmatched: "Terms pages were linked, but none could be matched to this offer.",
   terms_truncated: "The terms were too long to read in full, and no expiry date was found in the part that was read.",

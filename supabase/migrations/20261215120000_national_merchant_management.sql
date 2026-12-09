@@ -95,6 +95,18 @@ begin
     if new.ends_at is not null and new.ends_at <= now() then
       raise exception 'offer_expired: the expiry date has already passed' using errcode = 'check_violation';
     end if;
+    -- An undated offer is first published only by an administrator: either the offer editor (no automation flag)
+    -- or approve-and-publish (admin approval flag). Automatic publication can never publish one for the first time.
+    if new.ends_at is null
+       and coalesce(current_setting('national.automation_actor', true), '') = 'on'
+       and coalesce(current_setting('national.admin_approval', true), '') <> 'on'
+       and (tg_op = 'INSERT' or not exists (
+             select 1 from public.national_admin_audit_logs l
+             where l.entity_type = 'national_offer' and l.entity_id = new.id::text
+               and l.action in ('offer.published', 'automation.offer_published', 'automation.offer_republished'))) then
+      raise exception 'undated_requires_approval: an offer without an expiry needs administrator approval before it is first published'
+        using errcode = 'check_violation';
+    end if;
     if new.ends_at is null and (new.review_due_at is null or new.review_due_at <= now()) then
       new.review_due_at := now() + interval '7 days';
     end if;
@@ -237,13 +249,19 @@ begin
     end if;
 
     perform set_config('national.automation_actor', 'on', true);
+    perform set_config('national.admin_approval', 'on', true);
     update public.national_offers o
     set publication_status = 'published', updated_by = p_admin_id, updated_at = now()
     where o.id::text = v_approval.offer_id and o.origin = 'automation'
       and coalesce(o.publication_status, 'draft') = 'draft';
+    perform set_config('national.admin_approval', 'off', true);
     if not found then
       raise exception using errcode = 'EO409', message = 'offer_not_draft';
     end if;
+
+    update public.national_admin_tasks t
+    set status = 'resolved', resolved_at = now(), resolved_by = p_admin_id, updated_at = now()
+    where t.offer_id = v_approval.offer_id and t.status = 'open' and t.kind = 'renewal_review';
 
     insert into public.national_admin_audit_logs
       (actor_user_id, action, entity_type, entity_id, changed_fields, before_summary, after_summary)
@@ -280,6 +298,7 @@ declare
   v_offer public.national_offers%rowtype;
   v_due timestamptz := now() + interval '7 days';
   v_status text;
+  v_brand_status text;
 begin
   if p_admin_id is null or length(btrim(p_admin_id)) = 0 then
     raise exception 'p_admin_id is required';
@@ -297,9 +316,20 @@ begin
     return query select 'archived'::text, v_offer.review_due_at, v_offer.publication_status;
     return;
   end if;
+  -- Never touch offers of an archived, draft or otherwise inactive merchant.
+  select b.status into v_brand_status from public.national_brands b where b.id = v_offer.brand_id for share;
+  if coalesce(v_brand_status, '') <> 'active' then
+    return query select 'merchant_inactive'::text, v_offer.review_due_at, v_offer.publication_status;
+    return;
+  end if;
 
   v_status := v_offer.publication_status;
   if v_offer.publication_status = 'paused' and v_offer.lifecycle_paused_reason = 'review_overdue' then
+    -- Restoring visibility: the offer must still meet every publication requirement.
+    if jsonb_array_length(public.national_offer_publication_problems(p_offer_id)) > 0 then
+      return query select 'not_ready'::text, v_offer.review_due_at, v_offer.publication_status;
+      return;
+    end if;
     v_status := 'published';
   end if;
 
@@ -308,7 +338,7 @@ begin
   where o.id::text = p_offer_id;
 
   update public.national_admin_tasks t
-  set status = 'resolved', resolved_at = now(), resolved_by = p_admin_id
+  set status = 'resolved', resolved_at = now(), resolved_by = p_admin_id, updated_at = now()
   where t.offer_id = p_offer_id and t.status = 'open' and t.kind = 'renewal_review';
 
   insert into public.national_admin_audit_logs
@@ -394,15 +424,47 @@ returns table (result text, offer_id text)
 language plpgsql
 set search_path = public, pg_temp
 as $$
+-- The OUT column offer_id would otherwise clash with national_admin_tasks.offer_id in the ON CONFLICT target.
+#variable_conflict use_column
 declare
   v_candidate public.national_offer_candidates%rowtype;
   v_offer public.national_offers%rowtype;
   v_new_end timestamptz;
   v_same boolean;
+  v_brand_status text;
+  v_fresh boolean;
+  v_dest record;
+  v_reason text;
+  v_problems jsonb := '[]'::jsonb;
+  v_ext jsonb;
 begin
   select * into v_candidate from public.national_offer_candidates c where c.id = p_candidate_id for update;
   if not found or v_candidate.review_status <> 'pending' then
     return query select 'not_pending'::text, null::text;
+    return;
+  end if;
+  v_ext := coalesce(v_candidate.extracted, '{}'::jsonb);
+
+  -- The merchant must be active; archived or draft merchants are never renewed.
+  select b.status into v_brand_status from public.national_brands b where b.id = v_candidate.brand_id for share;
+  if coalesce(v_brand_status, '') <> 'active' then
+    return query select 'merchant_inactive'::text, null::text;
+    return;
+  end if;
+
+  -- The candidate must come from a successful scan of an active source within the last 48 hours.
+  select exists (
+    select 1
+    from public.national_source_scans x
+    join public.national_offer_sources s on s.id = x.source_id
+    where x.id = v_candidate.source_scan_id
+      and x.source_id = v_candidate.source_id
+      and x.status in ('changed', 'unchanged')
+      and x.started_at >= now() - interval '48 hours'
+      and s.status = 'active' and s.brand_id = v_candidate.brand_id)
+  into v_fresh;
+  if not v_fresh then
+    return query select 'stale_candidate'::text, null::text;
     return;
   end if;
 
@@ -418,24 +480,66 @@ begin
     return;
   end if;
 
-  begin
-    v_new_end := (nullif(v_candidate.extracted ->> 'ends_on', '')::date + time '23:59:59') at time zone 'Europe/London';
-  exception when others then
-    v_new_end := null;
-  end;
+  -- Valid expiry evidence: a stated ISO date, not open-ended, no conflicting dates, and readable terms.
+  if coalesce(v_ext ->> 'ends_on', '') ~ '^\d{4}-\d{2}-\d{2}$'
+     and coalesce(v_ext ->> 'open_ended', 'false') <> 'true'
+     and coalesce(v_ext ->> 'date_conflict', 'false') <> 'true'
+     and coalesce(v_ext ->> 'terms_status', 'read') not in ('unavailable', 'unmatched') then
+    begin
+      v_new_end := ((v_ext ->> 'ends_on')::date + time '23:59:59') at time zone 'Europe/London';
+    exception when others then
+      v_new_end := null;
+    end;
+  end if;
 
-  v_same := lower(btrim(coalesce(v_candidate.extracted ->> 'title', ''))) = lower(btrim(coalesce(v_offer.title, '')))
-        and lower(btrim(coalesce(v_candidate.extracted ->> 'deal_label', ''))) = lower(btrim(coalesce(v_offer.deal_label, '')))
-        and lower(regexp_replace(btrim(coalesce(v_candidate.extracted ->> 'terms', '')), '\s+', ' ', 'g'))
+  v_same := lower(btrim(coalesce(v_ext ->> 'title', ''))) = lower(btrim(coalesce(v_offer.title, '')))
+        and lower(btrim(coalesce(v_ext ->> 'deal_label', ''))) = lower(btrim(coalesce(v_offer.deal_label, '')))
+        and lower(regexp_replace(btrim(coalesce(v_ext ->> 'terms', '')), '\s+', ' ', 'g'))
             = lower(regexp_replace(btrim(coalesce(v_offer.terms, '')), '\s+', ' ', 'g'));
 
-  if v_same and v_new_end is not null and v_new_end > now()
-     and (v_offer.ends_at is null or v_new_end > v_offer.ends_at) then
-    perform set_config('national.automation_actor', 'on', true);
-    update public.national_offers o
-    set ends_at = v_new_end, last_verified_at = now(),
-        publication_status = 'published', updated_by = null, updated_at = now()
-    where o.id = v_offer.id;
+  -- Redemption must not have materially changed. Affiliate (tracked) destinations intentionally differ from the
+  -- page link, so the URL is compared only for untracked destinations.
+  select d.destination_url, d.voucher_code, d.tracking_reference into v_dest
+  from public.national_offer_destinations d where d.offer_id = v_offer.id::text;
+  if coalesce(v_ext ->> 'redemption_method', '') is distinct from coalesce(v_offer.redemption_method, '') then
+    v_reason := 'redemption_changed';
+  elsif v_offer.redemption_method in ('code', 'link_and_code')
+        and upper(btrim(coalesce(v_ext ->> 'voucher_code', ''))) is distinct from upper(btrim(coalesce(v_dest.voucher_code, ''))) then
+    v_reason := 'redemption_changed';
+  elsif nullif(btrim(coalesce(v_ext ->> 'redemption_url', '')), '') is not null
+        and nullif(btrim(coalesce(v_dest.tracking_reference, '')), '') is null
+        and nullif(btrim(coalesce(v_dest.destination_url, '')), '') is not null
+        and rtrim(lower(btrim(v_ext ->> 'redemption_url')), '/') <> rtrim(lower(btrim(v_dest.destination_url)), '/') then
+    v_reason := 'redemption_changed';
+  elsif not v_same then
+    v_reason := 'promotion_changed';
+  elsif v_new_end is null then
+    v_reason := 'expiry_unverified';
+  elsif v_new_end <= now() or (v_offer.ends_at is not null and v_new_end <= v_offer.ends_at) then
+    v_reason := 'no_later_expiry';
+  end if;
+
+  if v_reason is null then
+    begin
+      perform set_config('national.automation_actor', 'on', true);
+      update public.national_offers o
+      set ends_at = v_new_end, last_verified_at = now(),
+          publication_status = 'published', updated_by = null, updated_at = now()
+      where o.id = v_offer.id;
+      -- Every publication requirement must still hold; otherwise undo and send it to review.
+      v_problems := public.national_offer_publication_problems(v_offer.id::text);
+      if jsonb_array_length(v_problems) > 0 then
+        raise exception using errcode = 'EO422', message = 'renewal_not_publishable';
+      end if;
+    exception when sqlstate 'EO422' or check_violation then
+      v_reason := 'publication_requirements';
+    end;
+  end if;
+
+  if v_reason is null then
+    update public.national_admin_tasks t
+    set status = 'resolved', resolved_at = now(), resolved_by = 'system:national-renewal', updated_at = now()
+    where t.offer_id = v_offer.id::text and t.status = 'open' and t.kind = 'renewal_review';
 
     update public.national_offer_candidates c
     set review_status = 'approved', reviewed_by = 'system:national-renewal', reviewed_at = now(),
@@ -456,7 +560,7 @@ begin
 
   insert into public.national_admin_tasks (kind, brand_id, offer_id, candidate_id, detail)
   values ('renewal_review', v_offer.brand_id, v_offer.id::text, p_candidate_id,
-          jsonb_build_object('reason', case when v_same then 'no_later_expiry' else 'promotion_changed' end))
+          jsonb_build_object('reason', v_reason, 'problems', v_problems))
   on conflict (kind, (coalesce(offer_id, candidate_id::text))) where status = 'open'
   do update set candidate_id = excluded.candidate_id, detail = excluded.detail, updated_at = now();
   return query select 'needs_review'::text, v_offer.id::text;
@@ -477,7 +581,10 @@ as $$
     and (s.last_scan_at is null or s.last_scan_at < now() - interval '12 hours')
     and exists (
       select 1 from public.national_offers o
-      where o.source_id = s.id and o.publication_status = 'published'
+      where (o.source_id = s.id
+             -- Manual offers have no source; they use the merchant's active official page.
+             or (o.source_id is null and o.brand_id = s.brand_id and s.source_type = 'official_page'))
+        and o.publication_status = 'published'
         and coalesce(o.ends_at, o.review_due_at) <= now() + interval '48 hours')
   order by s.last_scan_at nulls first
   limit greatest(1, least(coalesce(p_limit, 20), 100));

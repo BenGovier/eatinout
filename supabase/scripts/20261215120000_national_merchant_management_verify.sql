@@ -63,9 +63,28 @@ checks(section, check_name, ok, detail) as (
   select 'structure', 'admin tasks have row level security',
          coalesce((select relrowsecurity from pg_class where oid = to_regclass('public.national_admin_tasks')), false), null
   union all
-  select 'structure', 'anon cannot execute national_approve_and_publish_candidate',
-         not has_function_privilege('anon', 'public.national_approve_and_publish_candidate(uuid, text, uuid, text, jsonb, jsonb, boolean, text)', 'execute'),
+  select 'structure', 'unique index national_offer_events_event_key_key exists',
+         exists (select 1 from pg_index x
+                 where x.indexrelid = to_regclass('public.national_offer_events_event_key_key') and x.indisunique),
          null
+  union all
+  select 'structure', 'admin tasks are not readable by ' || r.role_name,
+         not has_table_privilege(r.role_name, 'public.national_admin_tasks', 'select'), null
+  from (values ('anon'), ('authenticated')) r(role_name)
+  union all
+  select 'structure', 'service_role can read and write admin tasks',
+         has_table_privilege('service_role', 'public.national_admin_tasks', 'select, insert, update, delete'), null
+  union all
+  select 'structure', r.role_name || ' cannot execute ' || f.signature,
+         to_regprocedure(f.signature) is not null and not has_function_privilege(r.role_name, f.signature, 'execute'), null
+  from fns f cross join (values ('anon'), ('authenticated')) r(role_name)
+  union all
+  select 'structure', 'service_role can execute ' || f.signature,
+         to_regprocedure(f.signature) is not null and has_function_privilege('service_role', f.signature, 'execute'), null
+  from fns f
+  where f.signature not in ('public.national_offers_enforce_expiry()',
+                            'public.national_offers_clear_lifecycle_reason()',
+                            'public.national_brands_on_archive()')
   union all
   select 'structure', 'event_type accepts merchant events',
          pg_get_constraintdef((select oid from pg_constraint where conname = 'national_offer_events_event_type_check')) like '%offer_claim%',

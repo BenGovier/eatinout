@@ -105,7 +105,7 @@ export async function scheduleDeadlineRescans(
 
 export type ConfirmReviewResult =
   | { status: "renewed"; reviewDueAt: string; publicationStatus: string }
-  | { status: "not_found" | "has_confirmed_expiry" | "archived" | "not_installed" }
+  | { status: "not_found" | "has_confirmed_expiry" | "archived" | "merchant_inactive" | "not_ready" | "not_installed" }
 
 export async function confirmOfferReview(db: SupabaseClient, offerId: string, adminId: string): Promise<ConfirmReviewResult> {
   const { data, error } = await db.rpc("national_confirm_offer_review", { p_offer_id: offerId, p_admin_id: adminId })
@@ -117,7 +117,14 @@ export async function confirmOfferReview(db: SupabaseClient, offerId: string, ad
   if (row?.result === "renewed" && row.review_due_at) {
     return { status: "renewed", reviewDueAt: row.review_due_at, publicationStatus: row.publication_status ?? "published" }
   }
-  if (row?.result === "has_confirmed_expiry" || row?.result === "archived") return { status: row.result }
+  if (
+    row?.result === "has_confirmed_expiry" ||
+    row?.result === "archived" ||
+    row?.result === "merchant_inactive" ||
+    row?.result === "not_ready"
+  ) {
+    return { status: row.result }
+  }
   return { status: "not_found" }
 }
 
