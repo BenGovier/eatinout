@@ -9,8 +9,18 @@ export function merchantHref(slug: string, offerId?: string) {
   return offerId ? `${base}?offer=${encodeURIComponent(offerId)}#offer-${offerId}` : base
 }
 
-export function MerchantLogo({ name, src, className }: { name: string; src: string | null; className: string }) {
-  return <MerchantLogoMark name={name} src={src} className={className} shadow />
+export function MerchantLogo({
+  name,
+  src,
+  className,
+  sizes,
+}: {
+  name: string
+  src: string | null
+  className: string
+  sizes?: string
+}) {
+  return <MerchantLogoMark name={name} src={src} className={className} sizes={sizes} shadow />
 }
 
 /** Fixed-height card: two headline slots are always reserved so 1 and 50 offers render the same height. */
@@ -36,7 +46,8 @@ export function BigBrandMerchantCard({ merchant }: { merchant: PublicMerchantSum
         <MerchantLogo
           name={merchant.name}
           src={merchant.logo_url}
-          className="absolute -bottom-6 left-3 h-14 w-14 rounded-xl"
+          sizes="72px"
+          className="absolute -bottom-6 left-3 h-[72px] w-[72px] rounded-xl"
         />
       </div>
 

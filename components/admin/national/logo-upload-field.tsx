@@ -161,7 +161,7 @@ export function LogoUploadField<TBrand>({
           <div className="flex items-end justify-center gap-4" aria-label="How the logo will appear to customers">
             {[
               { box: "h-16 w-16 rounded-2xl", shadow: true, label: "Merchant page" },
-              { box: "h-14 w-14 rounded-xl", shadow: true, label: "Merchant card" },
+              { box: "h-[72px] w-[72px] rounded-xl", shadow: true, label: "Merchant card" },
               { box: "h-10 w-10 rounded-lg", shadow: false, label: "Offer card" },
             ].map((preview) => (
               <div key={preview.label} className="flex flex-col items-center gap-1">
