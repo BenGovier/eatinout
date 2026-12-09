@@ -24,13 +24,24 @@ export type ExtractFn = (input: {
   user: string
   schema: Record<string, unknown>
   maxOutputTokens: number
+  /** Inline image data URLs (data:image/jpeg;base64,...) sent after the text, in order. */
+  images?: string[]
+  /** Structured Outputs schema name; defaults to the offer extraction schema name. */
+  schemaName?: string
   signal?: AbortSignal
 }) => Promise<ExtractOutcome>
 
 const ENDPOINT = "https://api.openai.com/v1/chat/completions"
 
 /** Direct Chat Completions call with strict Structured Outputs. One attempt, no retries, not stored by OpenAI. */
-export const openaiExtract: ExtractFn = async ({ apiKey, model, system, user, schema, maxOutputTokens, signal }) => {
+export const openaiExtract: ExtractFn = async ({ apiKey, model, system, user, schema, maxOutputTokens, images, schemaName, signal }) => {
+  const userContent =
+    images && images.length > 0
+      ? [
+          { type: "text", text: user },
+          ...images.map((url) => ({ type: "image_url", image_url: { url, detail: "high" } })),
+        ]
+      : user
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), OPENAI_TIMEOUT_MS)
   signal?.addEventListener("abort", () => controller.abort(), { once: true })
@@ -46,9 +57,9 @@ export const openaiExtract: ExtractFn = async ({ apiKey, model, system, user, sc
         max_completion_tokens: maxOutputTokens,
         messages: [
           { role: "system", content: system },
-          { role: "user", content: user },
+          { role: "user", content: userContent },
         ],
-        response_format: { type: "json_schema", json_schema: { name: "national_offer_extraction", strict: true, schema } },
+        response_format: { type: "json_schema", json_schema: { name: schemaName ?? "national_offer_extraction", strict: true, schema } },
       }),
       signal: controller.signal,
       cache: "no-store",

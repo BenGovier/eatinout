@@ -23,6 +23,8 @@ export type ScrapeOutcome =
       rawHtml?: string | null
       /** The page's own og:image share image, when declared. */
       ogImage?: string | null
+      /** Provider-hosted full-page screenshot URL; only present when a screenshot was requested. */
+      screenshotUrl?: string | null
     }
   | { kind: "not_charged"; code: "provider_auth"; httpStatus: 401 }
   | {
@@ -31,7 +33,11 @@ export type ScrapeOutcome =
       httpStatus: number | null
     }
 
-export type ScrapeFn = (input: { url: string; apiKey: string; signal?: AbortSignal }) => Promise<ScrapeOutcome>
+/**
+ * `screenshot`: fallback request for visual offer extraction. Returns markdown plus a full-page screenshot only;
+ * it is never used for the regular scan.
+ */
+export type ScrapeFn = (input: { url: string; apiKey: string; signal?: AbortSignal; screenshot?: boolean }) => Promise<ScrapeOutcome>
 
 const ENDPOINT = "https://api.firecrawl.dev/v2/scrape"
 
@@ -41,7 +47,7 @@ const ENDPOINT = "https://api.firecrawl.dev/v2/scrape"
  * used only to find official promotional images; extraction and change detection still read the markdown alone.
  * Our own fetch with one attempt and a hard timeout; there are no SDK retries.
  */
-export const firecrawlScrape: ScrapeFn = async ({ url, apiKey, signal }) => {
+export const firecrawlScrape: ScrapeFn = async ({ url, apiKey, signal, screenshot }) => {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), FIRECRAWL_TIMEOUT_MS)
   signal?.addEventListener("abort", () => controller.abort(), { once: true })
@@ -54,8 +60,8 @@ export const firecrawlScrape: ScrapeFn = async ({ url, apiKey, signal }) => {
         url,
         // onlyMainContent strips nav, header and footer from markdown/html, where hero and carousel artwork often
         // sits. rawHtml is the unfiltered page and is read only by image discovery; extraction keeps the markdown.
-        formats: ["markdown", "html", "rawHtml"],
-        onlyMainContent: true,
+        formats: screenshot ? ["markdown", { type: "screenshot", fullPage: true }] : ["markdown", "html", "rawHtml"],
+        onlyMainContent: !screenshot,
         maxAge: 0,
         storeInCache: false,
         blockAds: true,
@@ -115,6 +121,7 @@ export async function interpretFirecrawlResponse(res: Response): Promise<ScrapeO
     html: typeof data.html === "string" ? data.html : null,
     rawHtml: typeof data.rawHtml === "string" ? data.rawHtml : null,
     ogImage: firstString(metadata.ogImage) ?? firstString(metadata["og:image"]),
+    screenshotUrl: firstString(data.screenshot),
   }
 }
 

@@ -9,7 +9,11 @@ import sharp from "sharp"
  * that stays behind the per-source reuse permission (see official-image-sync.ts).
  */
 
-export type DiscoveryMethod = "card" | "hero" | "og_image"
+/**
+ * `content`: a page image with no promotion card or hero around it. Only returned for offer analysis
+ * (`includeContentImages`), never for matching or republication.
+ */
+export type DiscoveryMethod = "card" | "hero" | "og_image" | "content"
 
 export type DiscoveredImage = {
   url: string
@@ -161,7 +165,7 @@ function imageUrlOf(element: HTMLElement, pageUrl: string): string | null {
   return resolveHttps(element.getAttribute("data-bg") ?? element.getAttribute("data-background") ?? backgroundImageUrl(element.getAttribute("style")), pageUrl)
 }
 
-const METHOD_RANK: Record<DiscoveryMethod, number> = { card: 3, hero: 2, og_image: 1 }
+const METHOD_RANK: Record<DiscoveryMethod, number> = { card: 3, hero: 2, og_image: 1, content: 0 }
 
 /**
  * Every plausible promotional image on the page, with the page structure around it. Navigation, footers, hidden
@@ -201,6 +205,8 @@ export function discoverPageImagesWithDiagnostics(input: {
   ogImage: string | null
   pageUrl: string
   policy: ImageHostPolicy
+  /** Also keep images with no promotion context (method `content`). Offer analysis only. */
+  includeContentImages?: boolean
 }): ImageDiscoveryDiagnostics {
   const found = new Map<string, DiscoveredImage>()
   const seen = new Set<string>()
@@ -252,6 +258,7 @@ export function discoverPageImagesWithDiagnostics(input: {
       const context = cardContext(chain, input.pageUrl)
       if (context.heading) keep({ url, method: "card", alt, heading: context.heading, links: context.links, order })
       else if (context.hero) keep({ url, method: "hero", alt, heading: null, links: [], order })
+      else if (input.includeContentImages) keep({ url, method: "content", alt, heading: null, links: [], order })
     })
     offset += elements.length
   }
