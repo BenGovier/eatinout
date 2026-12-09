@@ -1,7 +1,13 @@
 import { cookies } from "next/headers"
 import { NextResponse } from "next/server"
 import jwt from "jsonwebtoken"
-import { OFFER_ID_PATTERN, hasText, isOfferLive } from "@/lib/national/public-offer-rules"
+import {
+  OFFER_ID_PATTERN,
+  hasText,
+  isMissingReviewDeadline,
+  isOfferLive,
+  liveWindowFilter,
+} from "@/lib/national/public-offer-rules"
 import { recordMerchantEvent } from "@/lib/national/merchant-events"
 
 export const dynamic = "force-dynamic"
@@ -23,6 +29,7 @@ type OfferRow = {
   deal_label: string | null
   starts_at: string | null
   ends_at: string | null
+  review_due_at?: string | null
   redemption_method: string | null
 }
 
@@ -81,14 +88,20 @@ export async function POST(_request: Request, { params }: { params: Promise<{ of
     const nowDate = new Date()
     const nowIso = nowDate.toISOString()
 
-    const { data: offer, error: offerError } = await supabaseAdmin
-      .from("national_offers")
-      .select("id, brand_id, title, deal_label, starts_at, ends_at, redemption_method")
-      .eq("id", offerId)
-      .eq("publication_status", "published")
-      .lte("starts_at", nowIso)
-      .or(`ends_at.is.null,ends_at.gt."${nowIso}"`)
-      .maybeSingle<OfferRow>()
+    const lookupOffer = (withReviewDeadline: boolean) =>
+      supabaseAdmin
+        .from("national_offers")
+        .select(
+          `id, brand_id, title, deal_label, starts_at, ends_at, redemption_method${withReviewDeadline ? ", review_due_at" : ""}`,
+        )
+        .eq("id", offerId)
+        .eq("publication_status", "published")
+        .lte("starts_at", nowIso)
+        .or(liveWindowFilter(nowIso, withReviewDeadline))
+        .maybeSingle<OfferRow>()
+
+    let { data: offer, error: offerError } = await lookupOffer(true)
+    if (isMissingReviewDeadline(offerError)) ({ data: offer, error: offerError } = await lookupOffer(false))
 
     if (offerError) {
       console.error("[big-brands/claim] Offer lookup failed:", offerError.message)

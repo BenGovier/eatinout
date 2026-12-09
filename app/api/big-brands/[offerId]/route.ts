@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server"
 import { publicImageUrl } from "@/lib/national/public-offer"
-import { OFFER_ID_PATTERN, hasText, isOfferLive as isLive } from "@/lib/national/public-offer-rules"
+import {
+  OFFER_ID_PATTERN,
+  hasText,
+  isMissingReviewDeadline,
+  isOfferLive as isLive,
+  liveWindowFilter,
+} from "@/lib/national/public-offer-rules"
 
 export const dynamic = "force-dynamic"
 
@@ -28,6 +34,7 @@ type OfferRow = {
   offer_image_url: string | null
   starts_at: string | null
   ends_at: string | null
+  review_due_at?: string | null
 }
 
 export type PublicBigBrandOfferDetail = {
@@ -65,14 +72,18 @@ export async function GET(_request: Request, { params }: { params: Promise<{ off
     const nowIso = nowDate.toISOString()
     const now = nowDate.getTime()
 
-    const { data: offer, error: offerError } = await supabaseAdmin
-      .from("national_offers")
-      .select(PUBLIC_OFFER_COLUMNS)
-      .eq("id", offerId)
-      .eq("publication_status", "published")
-      .lte("starts_at", nowIso)
-      .or(`ends_at.is.null,ends_at.gt."${nowIso}"`)
-      .maybeSingle<OfferRow>()
+    const lookupOffer = (withReviewDeadline: boolean) =>
+      supabaseAdmin
+        .from("national_offers")
+        .select(withReviewDeadline ? `${PUBLIC_OFFER_COLUMNS}, review_due_at` : PUBLIC_OFFER_COLUMNS)
+        .eq("id", offerId)
+        .eq("publication_status", "published")
+        .lte("starts_at", nowIso)
+        .or(liveWindowFilter(nowIso, withReviewDeadline))
+        .maybeSingle<OfferRow>()
+
+    let { data: offer, error: offerError } = await lookupOffer(true)
+    if (isMissingReviewDeadline(offerError)) ({ data: offer, error: offerError } = await lookupOffer(false))
 
     if (offerError) {
       console.error("[big-brands/detail] Offer lookup failed:", offerError.message)

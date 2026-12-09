@@ -1,5 +1,5 @@
 import { publicImageUrl } from "@/lib/national/public-offer"
-import { hasText, isOfferLive } from "@/lib/national/public-offer-rules"
+import { hasText, isMissingReviewDeadline, isOfferLive, liveWindowFilter } from "@/lib/national/public-offer-rules"
 
 export const MERCHANT_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 export const HOMEPAGE_HEADLINE_LIMIT = 2
@@ -31,6 +31,7 @@ type OfferRow = {
   terms: string | null
   starts_at: string | null
   ends_at: string | null
+  review_due_at?: string | null
 }
 
 export type PublicMerchantOffer = {
@@ -96,16 +97,19 @@ async function selectBrands(
 
 async function selectLiveOffers(client: AdminClient, brandIds: string[], nowIso: string): Promise<OfferRow[]> {
   if (brandIds.length === 0) return []
-  const { data, error } = await client
-    .from("national_offers")
-    .select(OFFER_COLUMNS)
-    .eq("publication_status", "published")
-    .in("brand_id", brandIds)
-    .lte("starts_at", nowIso)
-    .or(`ends_at.is.null,ends_at.gt."${nowIso}"`)
-    .limit(OFFER_LOOKUP_LIMIT)
+  const lookup = (withReviewDeadline: boolean) =>
+    client
+      .from("national_offers")
+      .select(withReviewDeadline ? `${OFFER_COLUMNS}, review_due_at` : OFFER_COLUMNS)
+      .eq("publication_status", "published")
+      .in("brand_id", brandIds)
+      .lte("starts_at", nowIso)
+      .or(liveWindowFilter(nowIso, withReviewDeadline))
+      .limit(OFFER_LOOKUP_LIMIT)
+  let { data, error } = await lookup(true)
+  if (isMissingReviewDeadline(error)) ({ data, error } = await lookup(false))
   if (error) throw new MerchantDataError(error.message)
-  return (data ?? []) as OfferRow[]
+  return (data ?? []) as unknown as OfferRow[]
 }
 
 const collator = new Intl.Collator("en-GB", { sensitivity: "base", numeric: true })

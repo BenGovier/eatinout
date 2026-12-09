@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { isOfferLive } from "@/lib/national/public-offer-rules"
+import { isMissingReviewDeadline, isOfferLive } from "@/lib/national/public-offer-rules"
 
 /**
  * One main image per merchant.
@@ -43,6 +43,7 @@ export type LiveOfferImage = {
   publication_status: string | null
   starts_at: string | null
   ends_at: string | null
+  review_due_at?: string | null
   source_id?: string | null
   offer_key?: string | null
 }
@@ -105,14 +106,19 @@ export function pickAutomaticMainImage(
 
 /** Finds the automatic candidate for a brand without changing anything. */
 export async function findAutomaticMainImage(db: SupabaseClient, brandId: string, now = Date.now()) {
-  const { data: offers, error: offersError } = await db
-    .from("national_offers")
-    .select("offer_image_url, publication_status, starts_at, ends_at, source_id, offer_key")
-    .eq("brand_id", brandId)
-    .eq("publication_status", "published")
-    .limit(OFFER_LIMIT)
+  const lookup = (withReviewDeadline: boolean) =>
+    db
+      .from("national_offers")
+      .select(
+        `offer_image_url, publication_status, starts_at, ends_at, source_id, offer_key${withReviewDeadline ? ", review_due_at" : ""}`,
+      )
+      .eq("brand_id", brandId)
+      .eq("publication_status", "published")
+      .limit(OFFER_LIMIT)
+  let { data: offers, error: offersError } = await lookup(true)
+  if (isMissingReviewDeadline(offersError)) ({ data: offers, error: offersError } = await lookup(false))
   if (offersError) throw new Error(`live offer image lookup failed: ${offersError.message}`)
-  const liveOffers = ((offers ?? []) as LiveOfferImage[]).filter((o) => isOfferLive(o, now))
+  const liveOffers = ((offers ?? []) as unknown as LiveOfferImage[]).filter((o) => isOfferLive(o, now))
   if (liveOffers.length === 0) return null
 
   const { data: observed, error: observedError } = await db
