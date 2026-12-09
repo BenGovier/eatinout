@@ -13,6 +13,7 @@ import {
   startScanRun,
 } from "./jobs"
 import { SETTINGS_ID } from "./settings"
+import { refreshAutomaticMainImage } from "@/lib/national/merchant-main-image"
 import { supabaseImageSyncStore, syncOfficialImages, type ImagePage, type ImageSyncStore } from "./image-sync"
 import type { OfferForMatching } from "./official-images"
 import {
@@ -213,7 +214,7 @@ async function autoPublishSource(
   if (brand.error || source.error || !brand.data || !source.data) {
     throw new Error(`automation context failed: ${(brand.error ?? source.error)?.message ?? "missing row"}`)
   }
-  return autoPublishPending(deps, {
+  const summary = await autoPublishPending(deps, {
     runId: ctx.runId,
     leaseOwner: ctx.leaseOwner,
     source: source.data,
@@ -224,6 +225,15 @@ async function autoPublishSource(
     now: ctx.now,
     lifecycleMonitoring: ctx.lifecycleMonitoring,
   })
+  // The merchant main image follows the newest authorised imagery on a live offer. A failure here never affects
+  // publication; the next scan tries again. Manually uploaded images are never touched.
+  await refreshAutomaticMainImage(db, brand.data.id, ctx.now.getTime()).catch((error) => {
+    console.error("[national-automation] main_image_refresh_failed", {
+      brand_id: brand.data?.id,
+      message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
+    })
+  })
+  return summary
 }
 
 /**

@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto"
 import { NextResponse, type NextRequest } from "next/server"
 import supabaseAdmin from "@/lib/supabase/admin"
 import { verifyAdminToken } from "@/lib/auth-admin"
-import { LogoValidationError, MAX_LOGO_BYTES, processBrandLogo } from "@/lib/national/image-processing"
+import {
+  LogoValidationError,
+  MAX_LOGO_BYTES,
+  processBrandLogo,
+  processCroppedLogo,
+} from "@/lib/national/image-processing"
+import { parseCropRect } from "@/lib/national/crop-math"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -78,7 +84,18 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
       return json({ success: false, message: "Logos must be 4 MB or smaller." }, 413)
     }
 
-    const processed = await processBrandLogo(Buffer.from(await file.arrayBuffer()))
+    // New uploads are cropped to a 512 × 512 square in the admin editor. Requests without a crop keep the
+    // original behaviour (whole logo at its original proportions).
+    const cropField = formData?.get("crop")
+    const input = Buffer.from(await file.arrayBuffer())
+    let processed: Awaited<ReturnType<typeof processBrandLogo>> & { originalBytes?: number }
+    if (cropField !== null && cropField !== undefined) {
+      const crop = parseCropRect(cropField)
+      if (!crop) return json({ success: false, message: "The crop could not be read. Please try again." }, 400)
+      processed = await processCroppedLogo(input, crop)
+    } else {
+      processed = await processBrandLogo(input)
+    }
 
     const bucket = storageBucket()
     const path = `${STORAGE_PREFIX}/${brand.id}/${randomUUID()}.${processed.extension}`
@@ -117,6 +134,8 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
       height: processed.height,
       format: processed.format,
       bytes: processed.bytes,
+      originalBytes: processed.originalBytes ?? input.length,
+      cropped: processed.originalBytes !== undefined,
     }
 
     const { error: auditError } = await supabaseAdmin.from("national_admin_audit_logs").insert({

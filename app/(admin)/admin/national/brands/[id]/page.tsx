@@ -25,6 +25,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { LogoUploadField } from "@/components/admin/national/logo-upload-field"
+import { MainImageManager } from "@/components/admin/national/main-image-manager"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -862,7 +863,7 @@ export default function AdminNationalBrandDetailPage() {
           <Card className="shadow-md">
             <CardHeader>
               <CardTitle className="text-red-700">Brand logo</CardTitle>
-              <CardDescription>Logos are stored at their original proportions and are never cropped.</CardDescription>
+              <CardDescription>Crop or pad the logo into a square before saving.</CardDescription>
             </CardHeader>
             <CardContent>
               <LogoUploadField<NationalBrand>
@@ -882,6 +883,20 @@ export default function AdminNationalBrandDetailPage() {
                   )
                   setNotice({ message, isWarning })
                 }}
+              />
+            </CardContent>
+          </Card>
+          <Card className="shadow-md">
+            <CardHeader>
+              <CardTitle className="text-red-700">Main image</CardTitle>
+              <CardDescription>Shown on the merchant card and at the top of the merchant page.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <MainImageManager
+                brandId={brand.id}
+                brandName={brand.name}
+                logoUrl={brand.logo_url}
+                onNotice={setNotice}
               />
             </CardContent>
           </Card>

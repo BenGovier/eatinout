@@ -1,4 +1,12 @@
 import sharp from "sharp"
+import {
+  LOGO_SPEC,
+  MAIN_IMAGE_MIN,
+  MAIN_IMAGE_SMALL,
+  MAIN_IMAGE_SPEC,
+  validateCrop,
+  type CropRect,
+} from "@/lib/national/crop-math"
 
 export const MAX_LOGO_BYTES = 4 * 1024 * 1024
 export const MAX_LOGO_PIXELS = 40_000_000
@@ -143,5 +151,160 @@ export async function processBrandLogo(input: Buffer): Promise<ProcessedLogo> {
     bytes: best.buffer.length,
     sourceFormat: sniffed,
     hasAlpha,
+  }
+}
+
+export const MAX_MAIN_IMAGE_BYTES = 10 * 1024 * 1024
+const MAIN_IMAGE_TARGET_BYTES = 300 * 1024
+const MAIN_IMAGE_SMALL_TARGET_BYTES = 90 * 1024
+const WEBP_QUALITIES = [82, 76, 70, 64, 58, 52]
+
+type UprightImage = { width: number; height: number; sourceFormat: SourceFormat; hasAlpha: boolean }
+
+/**
+ * Validates an upload and returns its upright dimensions (after EXIF orientation), which is the coordinate
+ * space the browser shows the administrator and therefore the space crops are expressed in.
+ */
+export async function readUploadedImage(input: Buffer, maxBytes: number, sizeLabel: string): Promise<UprightImage> {
+  if (input.length === 0) throw new LogoValidationError("The file is empty.")
+  if (input.length > maxBytes) throw new LogoValidationError(`Images must be ${sizeLabel} or smaller.`, 413)
+
+  const sniffed = sniffFormat(input)
+  if (!sniffed) throw new LogoValidationError("Only PNG, JPEG and WebP images are accepted.", 415)
+  if (sniffed === "png" && isAnimatedPng(input)) throw new LogoValidationError("Animated images are not accepted.")
+
+  let metadata: sharp.Metadata
+  try {
+    metadata = await sharp(input, { limitInputPixels: MAX_LOGO_PIXELS, pages: -1 }).metadata()
+  } catch {
+    throw new LogoValidationError("The image could not be read. It may be corrupt or too large.")
+  }
+  if (metadata.format !== sniffed) {
+    throw new LogoValidationError("The file contents do not match a supported image format.", 415)
+  }
+  if ((metadata.pages ?? 1) > 1) throw new LogoValidationError("Animated or multi-frame images are not accepted.")
+
+  const rawWidth = metadata.width ?? 0
+  const rawHeight = metadata.height ?? 0
+  if (!rawWidth || !rawHeight) throw new LogoValidationError("The image has no readable dimensions.")
+  if (rawWidth * rawHeight > MAX_LOGO_PIXELS) throw new LogoValidationError("Images must be 40 megapixels or smaller.")
+
+  // EXIF orientations 5-8 rotate by 90 degrees, swapping width and height.
+  const swapped = (metadata.orientation ?? 1) >= 5
+  return {
+    width: swapped ? rawHeight : rawWidth,
+    height: swapped ? rawWidth : rawHeight,
+    sourceFormat: sniffed,
+    hasAlpha: Boolean(metadata.hasAlpha),
+  }
+}
+
+async function webpWithinBudget(pipeline: () => sharp.Sharp, targetBytes: number) {
+  let last: Buffer | null = null
+  for (const quality of WEBP_QUALITIES) {
+    last = await pipeline().webp({ quality, effort: 5, smartSubsample: true }).toBuffer()
+    if (last.length <= targetBytes) break
+  }
+  return last as Buffer
+}
+
+export type ProcessedMainImage = {
+  large: { buffer: Buffer; width: number; height: number; bytes: number }
+  small: { buffer: Buffer; width: number; height: number; bytes: number }
+  originalBytes: number
+}
+
+/** Crops (16:9, inside the image), resizes to 1600 × 900 and 800 × 450, and compresses to WebP. */
+export async function processMerchantMainImage(
+  input: Buffer,
+  crop: CropRect,
+): Promise<ProcessedMainImage> {
+  const image = await readUploadedImage(input, MAX_MAIN_IMAGE_BYTES, "10 MB")
+  if (image.width < MAIN_IMAGE_MIN.width || image.height < MAIN_IMAGE_MIN.height) {
+    throw new LogoValidationError(
+      `This image is ${image.width} × ${image.height} px. Main images must be at least ${MAIN_IMAGE_MIN.width} × ${MAIN_IMAGE_MIN.height} px.`,
+    )
+  }
+  const check = validateCrop(MAIN_IMAGE_SPEC, crop, image.width, image.height)
+  if (!check.ok) throw new LogoValidationError(check.message)
+
+  const cropped = (width: number, height: number) => () =>
+    sharp(input, { limitInputPixels: MAX_LOGO_PIXELS })
+      .autoOrient()
+      .extract(crop)
+      .resize({ width, height, fit: "fill" })
+      .flatten({ background: "#ffffff" })
+
+  try {
+    const [large, small] = await Promise.all([
+      webpWithinBudget(cropped(MAIN_IMAGE_SPEC.outputWidth, MAIN_IMAGE_SPEC.outputHeight), MAIN_IMAGE_TARGET_BYTES),
+      webpWithinBudget(cropped(MAIN_IMAGE_SMALL.width, MAIN_IMAGE_SMALL.height), MAIN_IMAGE_SMALL_TARGET_BYTES),
+    ])
+    return {
+      large: { buffer: large, width: MAIN_IMAGE_SPEC.outputWidth, height: MAIN_IMAGE_SPEC.outputHeight, bytes: large.length },
+      small: { buffer: small, width: MAIN_IMAGE_SMALL.width, height: MAIN_IMAGE_SMALL.height, bytes: small.length },
+      originalBytes: input.length,
+    }
+  } catch {
+    throw new LogoValidationError("The image could not be processed.")
+  }
+}
+
+/**
+ * Crops a logo to a 512 × 512 square. Any part of the square outside the image (when the administrator zooms
+ * out to add padding) is transparent. Encoded losslessly as PNG or WebP, whichever is smaller.
+ */
+export async function processCroppedLogo(input: Buffer, crop: CropRect): Promise<ProcessedLogo & { originalBytes: number }> {
+  const image = await readUploadedImage(input, MAX_LOGO_BYTES, "4 MB")
+  const check = validateCrop(LOGO_SPEC, crop, image.width, image.height)
+  if (!check.ok) throw new LogoValidationError(check.message)
+
+  const size = LOGO_SPEC.outputWidth
+  const scale = size / crop.width
+  const x0 = Math.max(0, crop.left)
+  const y0 = Math.max(0, crop.top)
+  const x1 = Math.min(image.width, crop.left + crop.width)
+  const y1 = Math.min(image.height, crop.top + crop.height)
+  const offsetX = Math.min(size - 1, Math.max(0, Math.round((x0 - crop.left) * scale)))
+  const offsetY = Math.min(size - 1, Math.max(0, Math.round((y0 - crop.top) * scale)))
+  const pieceWidth = Math.max(1, Math.min(size - offsetX, Math.round((x1 - x0) * scale)))
+  const pieceHeight = Math.max(1, Math.min(size - offsetY, Math.round((y1 - y0) * scale)))
+
+  let composed: Buffer
+  try {
+    const piece = await sharp(input, { limitInputPixels: MAX_LOGO_PIXELS })
+      .autoOrient()
+      .extract({ left: x0, top: y0, width: x1 - x0, height: y1 - y0 })
+      .resize({ width: pieceWidth, height: pieceHeight, fit: "fill" })
+      .ensureAlpha()
+      .png()
+      .toBuffer()
+    composed = await sharp({
+      create: { width: size, height: size, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
+    })
+      .composite([{ input: piece, left: offsetX, top: offsetY }])
+      .png()
+      .toBuffer()
+  } catch {
+    throw new LogoValidationError("The image could not be processed.")
+  }
+
+  const [png, webp] = await Promise.all([
+    sharp(composed).png({ compressionLevel: 9, adaptiveFiltering: true }).toBuffer(),
+    sharp(composed).webp({ lossless: true, effort: 6, alphaQuality: 100 }).toBuffer(),
+  ])
+  const useWebp = webp.length < png.length
+  const buffer = useWebp ? webp : png
+  return {
+    buffer,
+    format: useWebp ? "webp" : "png",
+    contentType: useWebp ? "image/webp" : "image/png",
+    extension: useWebp ? "webp" : "png",
+    width: size,
+    height: size,
+    bytes: buffer.length,
+    sourceFormat: image.sourceFormat,
+    hasAlpha: true,
+    originalBytes: input.length,
   }
 }
