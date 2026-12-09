@@ -37,7 +37,16 @@ type SourceScan = {
   started_at: string
   finished_at: string | null
   source: { id: string; url: string; label: string | null; brand: { id: string; name: string } | null } | null
-  visual_summary?: VisualSummary | null
+  visual_summary?: (Partial<VisualSummary> & { linkedPromotions?: LinkedPromotionSummary }) | null
+}
+
+type LinkedPromotionSummary = {
+  discovered: number
+  scanned: number
+  unavailable: number
+  overBudget: number
+  overLimit: number
+  skipped: { url: string; reason: string }[]
 }
 
 type VisualSummary = {
@@ -60,8 +69,44 @@ const SCREENSHOT_LABEL: Record<VisualSummary["screenshot"], string | null> = {
   skipped: "Screenshot skipped",
 }
 
-function ImageFeedback({ summary }: { summary: VisualSummary | null | undefined }) {
-  if (!summary) return <span className="text-muted-foreground">Not recorded</span>
+const SKIP_LABEL: Record<string, string> = {
+  unavailable: "could not be read",
+  over_budget: "over budget",
+  over_limit: "over the 10-page limit",
+}
+
+function LinkedPromotionFeedback({ summary }: { summary: LinkedPromotionSummary | undefined }) {
+  if (!summary) return null
+  const skipped = summary.discovered - summary.scanned
+  return (
+    <div className="flex flex-col gap-1 text-xs">
+      <span className="tabular-nums">
+        {`Linked promotion pages: ${summary.scanned} of ${summary.discovered} scanned`}
+      </span>
+      {skipped > 0 ? (
+        <>
+          <Badge variant="outline" className="w-fit">
+            {`${skipped} need review`}
+          </Badge>
+          <ul className="flex flex-col gap-0.5 text-muted-foreground">
+            {summary.skipped.map((page) => (
+              <li key={page.url} className="break-all">
+                <a href={page.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                  {page.url.replace(/^https?:\/\//, "")}
+                </a>
+                {` ${SKIP_LABEL[page.reason] ?? "not read"}`}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </div>
+  )
+}
+
+function ImageFeedback({ summary: recorded }: { summary: Partial<VisualSummary> | null | undefined }) {
+  if (!recorded || typeof recorded.considered !== "number") return <span className="text-muted-foreground">Not recorded</span>
+  const summary = recorded as VisualSummary
   const notes = [
     summary.unavailable ? `${summary.unavailable} could not be downloaded` : null,
     summary.unread ? `${summary.unread} not read` : null,
@@ -232,7 +277,7 @@ export function ScanHistory() {
                       <TableHead>Source</TableHead>
                       <TableHead>Scan</TableHead>
                       <TableHead>Extraction</TableHead>
-                      <TableHead>Images</TableHead>
+                      <TableHead>Images and linked pages</TableHead>
                       <TableHead className="text-right">New</TableHead>
                       <TableHead className="text-right">Changed</TableHead>
                       <TableHead className="text-right">Duplicates</TableHead>
@@ -256,7 +301,10 @@ export function ScanHistory() {
                         </TableCell>
                         <TableCell>{scan.extraction_status ? <StatusBadge status={scan.extraction_status} /> : <span className="text-muted-foreground">Not run</span>}</TableCell>
                         <TableCell className="min-w-44">
-                          <ImageFeedback summary={scan.visual_summary} />
+                          <div className="flex flex-col gap-2">
+                            <ImageFeedback summary={scan.visual_summary} />
+                            <LinkedPromotionFeedback summary={scan.visual_summary?.linkedPromotions} />
+                          </div>
                         </TableCell>
                         <TableCell className="text-right tabular-nums">{scan.candidates_new ?? 0}</TableCell>
                         <TableCell className="text-right tabular-nums">{scan.candidates_changed ?? 0}</TableCell>
