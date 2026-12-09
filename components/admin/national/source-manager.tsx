@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react"
 import Link from "next/link"
 import useSWR from "swr"
-import { AlertCircle, ImageIcon, Loader2, Pause, Play, Plus, ScanSearch, ShieldCheck } from "lucide-react"
+import { AlertCircle, ImageIcon, Loader2, Pause, Play, Plus, RefreshCw, ScanSearch, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -645,25 +645,32 @@ export function SourceActions({
     }
   }
 
-  async function scanNow() {
+  async function scanNow(force = false) {
     setBusy(true)
     try {
       const result = await request<{
         message: string
-        sources: { candidates_new: number; candidates_changed: number; image_sync?: ScanImageSync | null }[]
+        sources: {
+          candidates_new: number
+          candidates_changed: number
+          extraction_status?: string | null
+          image_sync?: ScanImageSync | null
+        }[]
       }>(
         "/api/admin/national/automation/scan",
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refresh: true, source_id: source.id }),
+          body: JSON.stringify({ refresh: force, source_id: source.id }),
         },
       )
       const found = result.sources.reduce((sum, s) => sum + s.candidates_new + s.candidates_changed, 0)
+      const extracted = found > 0 || result.sources.some((s) => s.extraction_status === "succeeded")
       const images = result.sources.map((s) => s.image_sync).find((s): s is ScanImageSync => Boolean(s))
       onChanged(
-        `${result.message}: ${found} candidate${found === 1 ? "" : "s"} sent to the Approval Queue` +
-          (images ? `. ${describeImageSync(images)}` : ""),
+        (extracted
+          ? `${result.message}: ${found} candidate${found === 1 ? "" : "s"} sent to the Approval Queue`
+          : result.message) + (images ? `. ${describeImageSync(images)}` : ""),
       )
     } catch (error) {
       onChanged(error instanceof Error ? error.message : "Scan failed")
@@ -685,10 +692,24 @@ export function SourceActions({
         size="sm"
         disabled={busy || !scannable}
         title={scannable ? undefined : "Enable a verified source to scan it"}
-        onClick={scanNow}
+        onClick={() => scanNow(false)}
       >
         {busy ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <ScanSearch className="size-4" aria-hidden="true" />}
         Scan now
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={busy || !scannable}
+        title={
+          scannable
+            ? "Re-extract even if the page has not changed. Duplicates and the scan allowance still apply."
+            : "Enable a verified source to scan it"
+        }
+        onClick={() => scanNow(true)}
+      >
+        <RefreshCw className="size-4" aria-hidden="true" />
+        Force rescan
       </Button>
       <Button variant="outline" size="sm" onClick={onVerify}>
         <ShieldCheck className="size-4" aria-hidden="true" />

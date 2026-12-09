@@ -18,6 +18,12 @@ export const FIRECRAWL_TIMEOUT_MS = 45_000
 /** Sized for markdown + main-content HTML + raw HTML in one response; a larger page fails as provider_invalid_response. */
 export const FIRECRAWL_MAX_RESPONSE_BYTES = 10_000_000
 export const OPENAI_TIMEOUT_MS = 60_000
+/**
+ * Ceiling for one OpenAI call. Structured output streams at roughly 70-100 tokens/s, so a large offer list with the
+ * 8,000-token output cap cannot finish inside 60s; the per-call timeout scales with the output cap up to this value.
+ */
+export const OPENAI_MAX_TIMEOUT_MS = 120_000
+export const OPENAI_TIMEOUT_MS_PER_OUTPUT_TOKEN = 15
 export const OPENAI_MAX_RESPONSE_BYTES = 1_000_000
 
 export type ProviderConfig = {

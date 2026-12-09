@@ -238,6 +238,18 @@ export function describeScan(result: Extract<ManualScanResult, { sources: unknow
       message: `Scan failed: ${plural(sourcesFailed, "restaurant page", "restaurant pages")} could not be read${codes.length ? ` (${codes.join(", ")})` : ""}`,
     }
   }
+  // A page that was read but not extracted produced no offers to count, so "0 discovered" would be misleading.
+  const notExtracted = result.sources.filter(
+    (s) => s.scanStatus !== "failed" && (s.extractionStatus === "failed" || s.extractionStatus === "skipped"),
+  )
+  if (notExtracted.length > 0 && summary.discovered === 0 && notExtracted.length + sourcesFailed === sourcesScanned) {
+    const codes = [...new Set(notExtracted.map((s) => s.errorCode).filter(Boolean))].map((c) => String(c).replace(/_/g, " "))
+    const failed = notExtracted.some((s) => s.extractionStatus === "failed")
+    return {
+      summary: { ...summary, outcome: "failed" },
+      message: `Scan incomplete: the page was read but offer extraction ${failed ? "failed" : "was skipped"}${codes.length ? ` (${codes.join(", ")})` : ""}. No offers were checked`,
+    }
+  }
   const parts = [plural(summary.discovered, "offer discovered", "offers discovered")]
   if (summary.autoPublicationEnabled) {
     parts.push(`${summary.published} published`)
@@ -249,6 +261,7 @@ export function describeScan(result: Extract<ManualScanResult, { sources: unknow
   let message = `Scan completed: ${parts.join(", ")}`
   if (!summary.autoPublicationEnabled) message += ". Automatic publication is off, so new offers wait in Review exceptions"
   if (sourcesFailed > 0) message += `. ${plural(sourcesFailed, "page", "pages")} could not be read`
+  if (notExtracted.length > 0) message += `. Offer extraction did not complete for ${plural(notExtracted.length, "page", "pages")}`
   if (result.stoppedForTime) message += ". Some restaurants were left for the next scan"
   return { summary, message }
 }

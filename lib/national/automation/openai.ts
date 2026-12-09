@@ -1,4 +1,10 @@
-import { OPENAI_MAX_RESPONSE_BYTES, OPENAI_TIMEOUT_MS, readBounded } from "./provider-config"
+import {
+  OPENAI_MAX_RESPONSE_BYTES,
+  OPENAI_MAX_TIMEOUT_MS,
+  OPENAI_TIMEOUT_MS,
+  OPENAI_TIMEOUT_MS_PER_OUTPUT_TOKEN,
+  readBounded,
+} from "./provider-config"
 
 /**
  * Outcome of one OpenAI request, classified only by what is actually known about billing.
@@ -43,7 +49,11 @@ export const openaiExtract: ExtractFn = async ({ apiKey, model, system, user, sc
         ]
       : user
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), OPENAI_TIMEOUT_MS)
+  const timeoutMs = Math.min(
+    OPENAI_MAX_TIMEOUT_MS,
+    Math.max(OPENAI_TIMEOUT_MS, maxOutputTokens * OPENAI_TIMEOUT_MS_PER_OUTPUT_TOKEN),
+  )
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   signal?.addEventListener("abort", () => controller.abort(), { once: true })
   let res: Response
   try {

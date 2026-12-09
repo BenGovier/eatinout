@@ -82,7 +82,7 @@ export type LinkedPromotionSummary = {
   /** Pages not read, for administrator review. */
   skipped: { url: string; reason: PromotionPage["reason"] }[]
   /** The enrichment extraction over the detail pages. Core offers from the listing page never depend on it. */
-  enrichment?: "succeeded" | "failed" | "over_budget" | "not_needed"
+  enrichment?: "succeeded" | "failed" | "over_budget" | "over_time" | "not_needed"
   /** True when any detail page was not read in full or enrichment did not succeed; nothing is withdrawn then. */
   incomplete?: boolean
 }
@@ -243,6 +243,9 @@ export const MAX_TERMS_LINKS = 10
 export const MIN_MAIN_PAGE_SHARE = 0.4
 /** Default estimated spend per merchant scan (30p). Core extraction is held first; enrichment uses what remains. */
 export const SCAN_ALLOWANCE_PENCE = 30
+
+/** Enrichment starts only before this point in a merchant scan, leaving room for one maximum-length OpenAI call. */
+export const ENRICHMENT_START_CUTOFF_MS = 150_000
 
 /** One canonical form per page so the same detail page is never fetched twice (case, trailing slash, query, hash). */
 export function canonicalLinkUrl(url: string): string {
@@ -440,6 +443,7 @@ export async function scanSource(
   },
 ): Promise<SourceScanSummary> {
   const { config } = deps
+  const scanStartedAt = Date.now()
   // Spend counts each reservation until it settles, then its actual cost, so the 5-credit scrape reservation does not
   // count against the allowance once the page is known to have cost 1 credit. Unsettled usage keeps its estimate.
   const estimates = new Map<string, number>()
@@ -1082,6 +1086,9 @@ export async function scanSource(
   if (promotionPages.some((page) => page.status === "read")) {
     if (!withinAllowance(fullExtractionPence)) {
       enrichment = "over_budget"
+    } else if (Date.now() - scanStartedAt > ENRICHMENT_START_CUTOFF_MS) {
+      // A second full-length extraction would overrun the 300s function limit and lose the core result.
+      enrichment = "over_time"
     } else {
       const enriched = await extractWith(visualSources, ":linked", { terms: termsPages, pages: promotionPages, useCoreHold: false })
       if (enriched.ok) {

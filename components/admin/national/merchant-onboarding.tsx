@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react"
 import useSWR from "swr"
-import { CheckCircle2, ImageIcon, Inbox, Loader2, Pause, Play, ScanSearch, ShieldCheck } from "lucide-react"
+import { CheckCircle2, ImageIcon, Inbox, Loader2, Pause, Play, RefreshCw, ScanSearch, ShieldCheck } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -152,24 +152,27 @@ export function MerchantSourceCard({
     }
   }
 
-  async function scanNow() {
+  async function scanNow(force = false) {
     if (!source || scanning) return
     setScanning(true)
     setScanSummary(null)
     try {
       const result = await request<{
         message: string
-        sources: { candidates_new: number; candidates_changed: number }[]
+        sources: { candidates_new: number; candidates_changed: number; extraction_status?: string | null }[]
       }>("/api/admin/national/automation/scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh: true, source_id: source.id }),
+        body: JSON.stringify({ refresh: force, source_id: source.id }),
       })
       const found = result.sources.reduce((sum, s) => sum + s.candidates_new + s.candidates_changed, 0)
+      const extracted = result.sources.some((s) => s.extraction_status === "succeeded")
       setScanSummary(
-        found === 0
-          ? `${result.message}. No new or changed offers were found.`
-          : `${result.message}. ${found} offer${found === 1 ? "" : "s"} added to Pending approvals below.`,
+        found > 0
+          ? `${result.message}. ${found} offer${found === 1 ? "" : "s"} added to Pending approvals below.`
+          : extracted
+            ? `${result.message}. No new or changed offers were found.`
+            : `${result.message}.`,
       )
       await Promise.all([sources.mutate(), scans.mutate(), candidates.mutate()])
     } catch (error) {
@@ -253,7 +256,7 @@ export function MerchantSourceCard({
                 className="bg-red-600 text-white hover:bg-red-700"
                 disabled={archived || scanning || !scannable}
                 aria-describedby={scannable ? undefined : "merchant-scan-hint"}
-                onClick={scanNow}
+                onClick={() => scanNow(false)}
               >
                 {scanning ? (
                   <Loader2 className="size-5 animate-spin" aria-hidden="true" />
@@ -263,6 +266,16 @@ export function MerchantSourceCard({
                 {scanning ? "Scanning…" : "Scan now"}
               </Button>
               <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={archived || scanning || !scannable}
+                  title="Re-extract even if the page has not changed. Duplicates and the scan allowance still apply."
+                  onClick={() => scanNow(true)}
+                >
+                  <RefreshCw className="size-4" aria-hidden="true" />
+                  Force rescan
+                </Button>
                 <Button variant="outline" size="sm" onClick={() => setVerifying(source)}>
                   <ShieldCheck className="size-4" aria-hidden="true" />
                   {verified ? "Verification" : "Record verification"}
