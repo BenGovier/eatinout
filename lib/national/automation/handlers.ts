@@ -234,6 +234,9 @@ export async function handleUpdateSource(req: NextRequest, id: string, deps: Aut
   if (error?.code === CHECK_VIOLATION) {
     return json({ success: false, message: "Record permission and terms verification before enabling" }, 422)
   }
+  if (error?.code === "23505") {
+    return json({ success: false, message: "This merchant already has a source with that URL", errors: { url: "Already added" } }, 409)
+  }
   if (error) return dbFailure(req, "national_offer_sources", error, { unexpectedMessage: "Failed to update source" })
   if (!updated) return json({ success: false, message: "This source changed in another session. Reload and try again." }, 409)
 

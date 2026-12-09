@@ -99,6 +99,9 @@ async function loadBrand(id: string) {
 
 // Only non-sensitive display columns are selected; affiliate destinations are never included.
 const OFFER_SUMMARY_COLUMNS = "id, title, publication_status, starts_at, ends_at, created_at"
+// review_due_at arrives with the merchant-management migration; until it is applied the summary falls back.
+const OFFER_SUMMARY_COLUMNS_WITH_REVIEW = `${OFFER_SUMMARY_COLUMNS}, review_due_at`
+const UNDEFINED_COLUMN = "42703"
 
 type OfferRow = {
   id: string
@@ -107,6 +110,7 @@ type OfferRow = {
   starts_at: string | null
   ends_at: string | null
   created_at: string | null
+  review_due_at?: string | null
 }
 
 function toOfferSummary(row: OfferRow) {
@@ -117,7 +121,18 @@ function toOfferSummary(row: OfferRow) {
     starts_at: row.starts_at,
     ends_at: row.ends_at,
     created_at: row.created_at,
+    review_due_at: row.review_due_at ?? null,
   }
+}
+
+function loadOfferSummaries(brandId: string, columns: string) {
+  return supabaseAdmin
+    .from("national_offers")
+    .select(columns, { count: "exact" })
+    .eq("brand_id", brandId)
+    .order("created_at", { ascending: false })
+    .limit(OFFER_SUMMARY_LIMIT)
+    .returns<OfferRow[]>()
 }
 
 function safeBrandSummary(brand: Pick<BrandRow, EditableField>, fields: readonly EditableField[]) {
@@ -152,17 +167,9 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
     }
     if (!brand) return json({ success: false, message: "Brand not found" }, 404)
 
-    const {
-      data: offerRows,
-      count,
-      error: offersError,
-    } = await supabaseAdmin
-      .from("national_offers")
-      .select(OFFER_SUMMARY_COLUMNS, { count: "exact" })
-      .eq("brand_id", id)
-      .order("created_at", { ascending: false })
-      .limit(OFFER_SUMMARY_LIMIT)
-      .returns<OfferRow[]>()
+    let offerResult = await loadOfferSummaries(id, OFFER_SUMMARY_COLUMNS_WITH_REVIEW)
+    if (offerResult.error?.code === UNDEFINED_COLUMN) offerResult = await loadOfferSummaries(id, OFFER_SUMMARY_COLUMNS)
+    const { data: offerRows, count, error: offersError } = offerResult
 
     if (offersError) console.error(`Error fetching offers for national brand ${id}:`, offersError)
 

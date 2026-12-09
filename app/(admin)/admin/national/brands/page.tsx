@@ -126,6 +126,8 @@ const EMPTY_FORM: BrandFormValues = {
   affiliate_network: NO_NETWORK,
 }
 
+const CREATED_NOTICE_KEY = "national:brand-created-notice"
+
 function brandHref(id: string) {
   return `/admin/national/brands/${encodeURIComponent(id)}`
 }
@@ -160,7 +162,11 @@ function FieldError({ id, message }: { id: string; message?: string }) {
   )
 }
 
-function AddBrandDialog({ onCreated }: { onCreated: (message: string, isWarning: boolean) => void }) {
+function AddBrandDialog({
+  onCreated,
+}: {
+  onCreated: (message: string, isWarning: boolean, brandId: string | null) => void
+}) {
   const [open, setOpen] = useState(false)
   const [values, setValues] = useState<BrandFormValues>(EMPTY_FORM)
   const [errors, setErrors] = useState<FieldErrors>({})
@@ -257,14 +263,23 @@ function AddBrandDialog({ onCreated }: { onCreated: (message: string, isWarning:
       setPrefillNote(null)
       const source = data.source as { created?: boolean; reason?: string } | undefined
       const sourceNote = source?.created
-        ? " Its website was saved as the offer source. Verify it on the merchant page to start scanning."
+        ? " Its website was saved as the offer source. Check it below, then select Scan now."
         : source?.reason && values.website_url.trim()
           ? ` ${source.reason}`
-          : ""
+          : " Add the official offer source below, then select Scan now."
+      const createdId = typeof data.brand?.id === "string" ? data.brand.id : null
       if (data.partial) {
-        onCreated((data.message || `Brand created (ID: ${data.brand?.id}), but the audit log failed.`) + sourceNote, true)
+        onCreated(
+          (data.message || `Brand created (ID: ${data.brand?.id}), but the audit log failed.`) + sourceNote,
+          true,
+          createdId,
+        )
       } else {
-        onCreated(`"${data.brand?.name ?? values.name.trim()}" created as a draft.${sourceNote}`, Boolean(values.website_url.trim()) && !source?.created)
+        onCreated(
+          `"${data.brand?.name ?? values.name.trim()}" created as a draft.${sourceNote}`,
+          Boolean(values.website_url.trim()) && !source?.created,
+          createdId,
+        )
       }
     } catch {
       setErrors({ form: "Network error. Please try again." })
@@ -442,7 +457,16 @@ export default function AdminNationalBrandsPage() {
     return () => controller.abort()
   }, [refreshKey])
 
-  function handleCreated(message: string, isWarning: boolean) {
+  function handleCreated(message: string, isWarning: boolean, brandId: string | null) {
+    if (brandId) {
+      try {
+        sessionStorage.setItem(CREATED_NOTICE_KEY, JSON.stringify({ brandId, message, isWarning }))
+      } catch {
+        // Storage may be unavailable; the merchant page still opens without the notice.
+      }
+      router.push(brandHref(brandId))
+      return
+    }
     setNotice({ message, isWarning })
     setRefreshKey((key) => key + 1)
   }

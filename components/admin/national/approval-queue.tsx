@@ -21,7 +21,7 @@ import { DbDiagnosticDetails, readDiagnostic } from "@/components/admin/national
 import { ReprocessAction } from "@/components/admin/national/reprocess-action"
 
 type Extracted = Record<string, unknown>
-type Candidate = {
+export type Candidate = {
   id: string
   brand_id: string
   offer_key: string
@@ -83,13 +83,13 @@ type ApprovalOutcome = {
 }
 const fetcher = <T,>(url: string) => request<T>(url)
 
-const KIND_LABEL: Record<Candidate["candidate_kind"], string> = {
+export const KIND_LABEL: Record<Candidate["candidate_kind"], string> = {
   new: "New offer",
   changed: "Changed offer",
   possibly_expired: "Possibly expired",
 }
 
-function text(value: unknown): string {
+export function text(value: unknown): string {
   return typeof value === "string" ? value : ""
 }
 
@@ -235,7 +235,7 @@ function FieldError({ id, message }: { id: string; message?: string }) {
   )
 }
 
-function ReviewDialog({ candidateId, onClose, onReviewed }: { candidateId: string; onClose: () => void; onReviewed: () => void }) {
+export function ReviewDialog({ candidateId, onClose, onReviewed }: { candidateId: string; onClose: () => void; onReviewed: () => void }) {
   const { data, error, isLoading } = useSWR<CandidateDetail>(`/api/admin/national/automation/candidates/${candidateId}`, fetcher)
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -638,7 +638,7 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
   )
 }
 
-function CandidateActions({
+export function CandidateActions({
   candidate,
   onReview,
   onFinished,

@@ -187,8 +187,29 @@ export function planSourceChange(
     const changes: Partial<OfferSource> = {}
     if ("label" in input) changes.label = optionalText(input.label, MAX_LABEL_LENGTH, "label", errors)
     if ("scan_frequency_hours" in input) changes.scan_frequency_hours = frequency(input.scan_frequency_hours, errors)
+    if ("url" in input) {
+      const url = normaliseSourceUrl(input.url)
+      if (!url.ok) errors.url = url.error
+      else if (url.url !== current.url) {
+        // A different page needs its own permission and terms check, so the source drops back to pending.
+        Object.assign(changes, {
+          url: url.url,
+          allowed_host: url.host,
+          status: "pending_verification",
+          permission_verified: false,
+          terms_verified: false,
+          verification_note: null,
+          verified_by: null,
+          verified_at: null,
+          image_reuse_authorised: false,
+          image_hosts: [],
+          consecutive_failures: 0,
+          last_error_code: null,
+        } satisfies Partial<OfferSource>)
+      }
+    }
     for (const key of Object.keys(input)) {
-      if (!["action", "label", "scan_frequency_hours"].includes(key)) errors[key] = "This field cannot be changed"
+      if (!["action", "label", "scan_frequency_hours", "url"].includes(key)) errors[key] = "This field cannot be changed"
     }
     if (Object.keys(errors).length) return { ok: false, status: 422, errors }
     if (!Object.keys(changes).length) return { ok: false, status: 422, errors: { form: "Nothing to update" } }

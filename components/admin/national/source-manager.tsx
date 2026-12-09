@@ -57,7 +57,7 @@ function describeImageSync(s: ScanImageSync): string {
 import type { DbDiagnostic } from "@/lib/national/automation/db-diagnostics"
 import { DbDiagnosticDetails, readDiagnostic } from "@/components/admin/national/db-diagnostic-details"
 
-type SourceRow = OfferSource & {
+export type SourceRow = OfferSource & {
   health: SourceHealth
   brand: { id: string; name: string; slug: string; status: string } | null
 }
@@ -86,7 +86,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 const fetcher = <T,>(url: string) => request<T>(url)
 
-const HEALTH_LABEL: Record<SourceHealth, string> = {
+export const HEALTH_LABEL: Record<SourceHealth, string> = {
   pending: "Awaiting verification",
   paused: "Paused",
   not_scanned: "Not scanned yet",
@@ -95,7 +95,7 @@ const HEALTH_LABEL: Record<SourceHealth, string> = {
   failing: "Failing",
 }
 
-const HEALTH_VARIANT: Record<SourceHealth, "default" | "secondary" | "destructive" | "outline"> = {
+export const HEALTH_VARIANT: Record<SourceHealth, "default" | "secondary" | "destructive" | "outline"> = {
   pending: "outline",
   paused: "secondary",
   not_scanned: "secondary",
@@ -104,7 +104,7 @@ const HEALTH_VARIANT: Record<SourceHealth, "default" | "secondary" | "destructiv
   failing: "destructive",
 }
 
-const STATUS_LABEL: Record<OfferSource["status"], string> = {
+export const STATUS_LABEL: Record<OfferSource["status"], string> = {
   pending_verification: "Pending verification",
   active: "Enabled",
   paused: "Paused",
@@ -117,7 +117,7 @@ function frequencyLabel(hours: number) {
   return `Every ${hours / 24} days`
 }
 
-function formatDateTime(value: string | null) {
+export function formatDateTime(value: string | null) {
   if (!value) return "Never"
   const date = new Date(value)
   if (isNaN(date.getTime())) return "—"
@@ -312,7 +312,7 @@ function AddSourceDialog({
   )
 }
 
-function VerifyDialog({ source, onClose, onSaved }: { source: SourceRow | null; onClose: () => void; onSaved: () => void }) {
+export function VerifyDialog({ source, onClose, onSaved }: { source: SourceRow | null; onClose: () => void; onSaved: () => void }) {
   const [permission, setPermission] = useState(false)
   const [terms, setTerms] = useState(false)
   const [note, setNote] = useState("")
@@ -441,7 +441,7 @@ function observationStatus(observation: ImageObservation, reuseAuthorised: boole
   return { label: "Awaiting copy", variant: "outline" as const }
 }
 
-function ImagePolicyDialog({ source, onClose, onSaved }: { source: SourceRow | null; onClose: () => void; onSaved: () => void }) {
+export function ImagePolicyDialog({ source, onClose, onSaved }: { source: SourceRow | null; onClose: () => void; onSaved: () => void }) {
   const [hosts, setHosts] = useState("")
   const [reuse, setReuse] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -613,7 +613,7 @@ function ImagePolicyDialog({ source, onClose, onSaved }: { source: SourceRow | n
   )
 }
 
-function SourceActions({
+export function SourceActions({
   source,
   onVerify,
   onImages,

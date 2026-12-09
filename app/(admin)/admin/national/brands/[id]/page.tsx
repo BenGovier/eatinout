@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ChevronRight,
   ExternalLink,
+  Globe,
   Loader2,
   Lock,
   Plus,
@@ -28,6 +29,7 @@ import { LogoUploadField } from "@/components/admin/national/logo-upload-field"
 import { MainImageManager } from "@/components/admin/national/main-image-manager"
 import { DeleteMerchantCard } from "@/components/admin/national/delete-merchant-card"
 import { MerchantWorkCard } from "@/components/admin/national/merchant-work-card"
+import { MerchantPendingApprovalsCard, MerchantSourceCard } from "@/components/admin/national/merchant-onboarding"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -63,6 +65,7 @@ interface OfferSummary {
   starts_at: string | null
   ends_at: string | null
   created_at: string | null
+  review_due_at: string | null
 }
 
 interface BrandDetail {
@@ -310,6 +313,48 @@ function EditBrandForm({
   function handleCancel() {
     setValues(toFormValues(brand))
     setErrors({})
+    setPrefillNote(null)
+  }
+
+  const [isFetching, setIsFetching] = useState(false)
+  const [prefillNote, setPrefillNote] = useState<string | null>(null)
+
+  async function fillFromWebsite() {
+    const website = values.website_url.trim()
+    if (!isValidHttpUrl(website)) {
+      setErrors((prev) => ({ ...prev, website_url: "Enter a full https:// website address first" }))
+      return
+    }
+    setIsFetching(true)
+    setPrefillNote(null)
+    try {
+      const response = await fetch("/api/admin/national/brands/prefill", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ website_url: website }),
+      })
+      const data = await response.json().catch(() => null)
+      if (!response.ok || !data?.success) {
+        setErrors((prev) => ({ ...prev, website_url: data?.message || "Couldn't read that website" }))
+        return
+      }
+      const details = data.details as { name: string | null; description: string | null }
+      setValues((prev) => ({
+        ...prev,
+        name: prev.name.trim() ? prev.name : (details.name ?? ""),
+        description: prev.description.trim() ? prev.description : (details.description ?? ""),
+      }))
+      setPrefillNote(
+        details.name || details.description
+          ? "Empty fields were filled in from the website. Check them, then save."
+          : "The website didn't list a name or description.",
+      )
+    } catch {
+      setErrors((prev) => ({ ...prev, website_url: "Network error. Please try again." }))
+    } finally {
+      setIsFetching(false)
+    }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -410,18 +455,38 @@ function EditBrandForm({
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="edit-brand-website">Website URL</Label>
-              <Input
-                id="edit-brand-website"
-                type="url"
-                inputMode="url"
-                placeholder="https://example.com"
-                value={values.website_url}
-                onChange={(e) => update("website_url", e.target.value)}
-                disabled={isSaving}
-                aria-invalid={Boolean(errors.website_url)}
-                aria-describedby={errors.website_url ? "edit-brand-website-error" : undefined}
-              />
+              <div className="flex gap-2">
+                <Input
+                  id="edit-brand-website"
+                  type="url"
+                  inputMode="url"
+                  placeholder="https://example.com"
+                  value={values.website_url}
+                  onChange={(e) => update("website_url", e.target.value)}
+                  disabled={isSaving}
+                  aria-invalid={Boolean(errors.website_url)}
+                  aria-describedby={errors.website_url ? "edit-brand-website-error" : undefined}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={fillFromWebsite}
+                  disabled={isSaving || isFetching || !values.website_url.trim()}
+                >
+                  {isFetching ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Globe className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  Prefill
+                </Button>
+              </div>
               <FieldError id="edit-brand-website-error" message={errors.website_url} />
+              {prefillNote && (
+                <p className="text-xs text-gray-600" role="status">
+                  {prefillNote}
+                </p>
+              )}
             </div>
 
             <div className="space-y-1.5">
@@ -639,7 +704,60 @@ function StatusCard({
   )
 }
 
-function OffersCard({ detail }: { detail: BrandDetail }) {
+function reviewDueLabel(reviewDueAt: string | null) {
+  if (!reviewDueAt) return null
+  const due = new Date(reviewDueAt)
+  if (Number.isNaN(due.getTime())) return null
+  const overdue = due.getTime() < Date.now()
+  return { text: `${overdue ? "Review overdue since" : "Review by"} ${formatDate(reviewDueAt)}`, overdue }
+}
+
+function PublishOfferButton({
+  brandId,
+  offer,
+  onPublished,
+}: {
+  brandId: string
+  offer: OfferSummary
+  onPublished: (notice: Notice) => void
+}) {
+  const [isPublishing, setIsPublishing] = useState(false)
+
+  async function publish() {
+    setIsPublishing(true)
+    try {
+      const response = await fetch(
+        `/api/admin/national/brands/${encodeURIComponent(brandId)}/offers/${encodeURIComponent(offer.id)}/publication`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({ action: "publish" }),
+        },
+      )
+      const data = await response.json().catch(() => null)
+      if (!response.ok || !data?.success) {
+        onPublished({ message: data?.message || `"${offer.title}" could not be published.`, isWarning: true })
+        return
+      }
+      onPublished({ message: data.message || `"${offer.title}" published.`, isWarning: Boolean(data.partial) })
+    } catch {
+      onPublished({ message: "Network error. Please try again.", isWarning: true })
+    } finally {
+      setIsPublishing(false)
+    }
+  }
+
+  return (
+    <Button type="button" size="sm" variant="outline" onClick={publish} disabled={isPublishing}>
+      {isPublishing && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+      Publish
+      <span className="sr-only"> {offer.title}</span>
+    </Button>
+  )
+}
+
+function OffersCard({ detail, onChanged }: { detail: BrandDetail; onChanged: (notice: Notice) => void }) {
   const { brand, offers, offerCount, offersAvailable } = detail
   const isArchived = brand.status === "archived"
   return (
@@ -682,26 +800,34 @@ function OffersCard({ detail }: { detail: BrandDetail }) {
           </div>
         ) : (
           <ul className="divide-y">
-            {offers.map((offer) => (
-              <li key={offer.id}>
-                <Link
-                  href={`/admin/national/brands/${encodeURIComponent(brand.id)}/offers/${encodeURIComponent(offer.id)}`}
-                  className="-mx-2 px-2 py-3 rounded-md flex items-center gap-3 sm:gap-4 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600"
-                >
-                  <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-4">
-                    <div className="flex-1 min-w-0">
-                      <p className="font-medium text-gray-900 truncate">{offer.title}</p>
-                      <p className="text-xs text-gray-500">
-                        {offerDateLabel(offer, offerDisplayState(offer))}
-                      </p>
+            {offers.map((offer) => {
+              const review = reviewDueLabel(offer.review_due_at)
+              const canPublish = !isArchived && (offer.publication_status === "draft" || offer.publication_status === "paused")
+              return (
+                <li key={offer.id} className="flex items-center gap-2">
+                  <Link
+                    href={`/admin/national/brands/${encodeURIComponent(brand.id)}/offers/${encodeURIComponent(offer.id)}`}
+                    className="-mx-2 px-2 py-3 rounded-md flex flex-1 min-w-0 items-center gap-3 sm:gap-4 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600"
+                  >
+                    <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-4">
+                      <div className="flex-1 min-w-0">
+                        <p className="font-medium text-gray-900 truncate">{offer.title}</p>
+                        <p className="text-xs text-gray-500">
+                          {offerDateLabel(offer, offerDisplayState(offer))}
+                        </p>
+                        {review && (
+                          <p className={`text-xs ${review.overdue ? "text-amber-700" : "text-gray-500"}`}>{review.text}</p>
+                        )}
+                      </div>
+                      <StatusBadge status={offerDisplayState(offer)} />
                     </div>
-                    <StatusBadge status={offerDisplayState(offer)} />
-                  </div>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-gray-400" aria-hidden="true" />
-                  <span className="sr-only">Edit offer</span>
-                </Link>
-              </li>
-            ))}
+                    <ChevronRight className="h-4 w-4 shrink-0 text-gray-400" aria-hidden="true" />
+                    <span className="sr-only">Edit offer</span>
+                  </Link>
+                  {canPublish && <PublishOfferButton brandId={brand.id} offer={offer} onPublished={onChanged} />}
+                </li>
+              )
+            })}
           </ul>
         )}
         {offersAvailable && offerCount !== null && offerCount > offers.length && (
@@ -722,6 +848,8 @@ export default function AdminNationalBrandDetailPage() {
   const [error, setError] = useState("")
   const [notFound, setNotFound] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
+  const reload = () => setReloadKey((key) => key + 1)
 
   useEffect(() => {
     if (!brandId) return
@@ -758,11 +886,25 @@ export default function AdminNationalBrandDetailPage() {
 
     loadBrand()
     return () => controller.abort()
-  }, [brandId])
+  }, [brandId, reloadKey])
 
   useEffect(() => {
     if (detail?.brand.name) document.title = `${detail.brand.name} · National Brands`
   }, [detail?.brand.name])
+
+  useEffect(() => {
+    if (!brandId) return
+    try {
+      const raw = sessionStorage.getItem("national:brand-created-notice")
+      if (!raw) return
+      const stored = JSON.parse(raw) as { brandId?: unknown; message?: unknown; isWarning?: unknown }
+      if (stored.brandId !== brandId || typeof stored.message !== "string") return
+      sessionStorage.removeItem("national:brand-created-notice")
+      setNotice({ message: stored.message, isWarning: Boolean(stored.isWarning) })
+    } catch {
+      // Ignore unreadable storage; the page works without the creation notice.
+    }
+  }, [brandId])
 
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -859,7 +1001,20 @@ export default function AdminNationalBrandDetailPage() {
               setNotice(nextNotice)
             }}
           />
-          <OffersCard detail={detail} />
+          <MerchantSourceCard
+            brandId={brand.id}
+            archived={brand.status === "archived"}
+            websiteUrl={brand.website_url}
+            onNotice={setNotice}
+          />
+          <MerchantPendingApprovalsCard brandId={brand.id} onOffersChanged={reload} />
+          <OffersCard
+            detail={detail}
+            onChanged={(nextNotice) => {
+              setNotice(nextNotice)
+              reload()
+            }}
+          />
         </div>
         <div className="space-y-6">
           <Card className="shadow-md">

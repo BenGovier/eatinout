@@ -231,8 +231,38 @@ describe("source approval", () => {
   })
 
   it("refuses to change protected fields through update", () => {
-    const result = planSourceChange(source(), { action: "update", url: "https://evil.example/", status: "active" }, "admin-1", NOW)
-    expect(result).toMatchObject({ ok: false, errors: { url: expect.any(String), status: expect.any(String) } })
+    const result = planSourceChange(source(), { action: "update", status: "active", permission_verified: true }, "admin-1", NOW)
+    expect(result).toMatchObject({ ok: false, errors: { status: expect.any(String), permission_verified: expect.any(String) } })
+  })
+
+  it("returns a verified source to pending verification when its URL changes", () => {
+    const active = source({
+      status: "active",
+      permission_verified: true,
+      terms_verified: true,
+      verified_at: NOW.toISOString(),
+      image_reuse_authorised: true,
+    })
+    const result = planSourceChange(active, { action: "update", url: "https://offers.example.com/deals" }, "admin-1", NOW)
+    expect(result).toMatchObject({
+      ok: true,
+      plan: {
+        changes: {
+          url: "https://offers.example.com/deals",
+          allowed_host: "offers.example.com",
+          status: "pending_verification",
+          permission_verified: false,
+          terms_verified: false,
+          verified_at: null,
+          image_reuse_authorised: false,
+        },
+      },
+    })
+  })
+
+  it("rejects an invalid replacement source URL", () => {
+    const result = planSourceChange(source(), { action: "update", url: "not a url" }, "admin-1", NOW)
+    expect(result).toMatchObject({ ok: false, errors: { url: expect.any(String) } })
   })
 
   it("reports health from status and failures", () => {
