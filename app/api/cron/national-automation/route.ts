@@ -3,6 +3,7 @@ import { NextResponse } from "next/server"
 import supabaseAdmin from "@/lib/supabase/admin"
 import { runScheduledScan } from "@/lib/national/automation/discovery"
 import { SETTINGS_ID } from "@/lib/national/automation/settings"
+import { scheduleDeadlineRescans } from "@/lib/national/merchant-management"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -69,11 +70,14 @@ export async function GET(request: Request) {
     return NextResponse.json({ status: "scheduled_scanning_disabled", deadlines })
   }
 
+  // Offers expiring or reaching review within 48 hours get their source rescanned first, to look for a renewal.
+  const rescans = await scheduleDeadlineRescans(supabaseAdmin, new Date(), SCHEDULED_SOURCE_LIMIT)
+
   const deadline = Date.now() + RUN_BUDGET_MS
   try {
     const result = await runScheduledScan(supabaseAdmin, { limit: SCHEDULED_SOURCE_LIMIT, deadline })
     if (result.status !== "completed" && result.status !== "lease_lost") {
-      return NextResponse.json({ status: result.status, runId: result.runId })
+      return NextResponse.json({ status: result.status, runId: result.runId, deadlines, rescans })
     }
     return NextResponse.json({
       status: result.status,
@@ -83,7 +87,9 @@ export async function GET(request: Request) {
       stoppedForTime: result.stoppedForTime ?? false,
       automation: result.automation ?? null,
       expired: result.expired ?? 0,
+      renewal: result.renewal ?? null,
       deadlines,
+      rescans,
     })
   } catch (runError) {
     console.error("[national-automation] cron_run_failed", {

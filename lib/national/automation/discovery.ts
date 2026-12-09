@@ -26,7 +26,9 @@ import {
   type LifecycleCheck,
   type SourceScanSummary,
   type VerifiedDates,
+  type VisualSummary,
 } from "./scan-pipeline"
+import { emptyRenewal, isNotInstalled, renewFromPendingCandidates, type RenewalSummary } from "@/lib/national/merchant-management"
 import { datesOptional, londonDate } from "./date-readiness"
 import {
   autoPublishPending,
@@ -175,7 +177,17 @@ export type ManualScanResult =
   unverified?: number
   stoppedForTime?: boolean
       autoPublicationEnabled?: boolean
+      /** Live offers renewed from fresh evidence, and renewals sent for manual review. */
+      renewal?: RenewalSummary
     }
+
+/** Stores what the image-reading step did, so the scan history shows it. Never fails the scan. */
+async function saveVisualSummary(db: SupabaseClient, sourceScanId: string, visual: VisualSummary) {
+  const { error } = await db.from("national_source_scans").update({ visual_summary: visual }).eq("id", sourceScanId)
+  if (error && !isNotInstalled(error)) {
+    console.error("[national-automation] visual_summary_save_failed", { source_scan_id: sourceScanId, code: error.code })
+  }
+}
 
 export type ScanOverrides = Partial<Omit<PipelineDeps, "store" | "limits" | "config">> & {
   autoPublish?: AutoPublishDeps
@@ -404,6 +416,7 @@ async function runScan(
     }
     const imageStore = overrides.images ?? supabaseImageSyncStore(db, { fetch, resolve: deps.resolve })
     const automation = emptySummary()
+    const renewal = emptyRenewal()
     const summaries: SourceScanSummary[] = []
     let stoppedForTime = false
     let withdrawn = 0
@@ -431,6 +444,10 @@ async function runScan(
         onImages,
       })
       summaries.push(summary)
+      if (summary.visual) {
+        console.info("[national-automation] visual_extraction", { run_id: runId, source_id: source.id, ...summary.visual })
+        if (summary.sourceScanId) await saveVisualSummary(db, summary.sourceScanId, summary.visual)
+      }
       if (summary.imageSync) {
         const { outcomes: _outcomes, ...imageSync } = summary.imageSync
         console.info("[national-automation] official_image_sync", { run_id: runId, source_id: source.id, ...imageSync })
@@ -439,6 +456,23 @@ async function runScan(
       if (summary.outcome === "lease_lost") {
         finalError = "lease_lost"
         return { status: "lease_lost", runId, sources: summaries, automation }
+      }
+      // Renewal runs before automatic publication so an unchanged promotion extends the live offer in place.
+      if (renewal.installed && !options.reprocess && summary.outcome === "recorded" && summary.scanStatus !== "failed") {
+        try {
+          const part = await renewFromPendingCandidates(db, source.id)
+          if (!part.installed) renewal.installed = false
+          renewal.checked += part.checked
+          renewal.renewed += part.renewed
+          renewal.needsReview += part.needsReview
+          renewal.failed += part.failed
+        } catch (error) {
+          renewal.failed += 1
+          console.error("[national-automation] renewal_source_failed", {
+            source_id: source.id,
+            message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
+          })
+        }
       }
       if (autoDeps && summary.outcome === "recorded" && summary.scanStatus !== "failed") {
         try {
@@ -486,6 +520,7 @@ async function runScan(
       unverified,
       stoppedForTime,
       autoPublicationEnabled: Boolean(autoDeps),
+      renewal,
     }
   } finally {
     const { error } = await db.rpc("national_finish_scan_run", {

@@ -597,6 +597,23 @@ alter table public.national_offer_events
            else true
          end);
 
+-- De-duplication: repeat views, clicks and claims share a deterministic event_key (computed by the app), so a
+-- concurrent duplicate is rejected instead of counted twice. Existing keys are random UUIDs, so this cannot conflict;
+-- if any duplicate keys exist anyway, the migration stops here rather than silently dropping rows.
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+             where table_schema = 'public' and table_name = 'national_offer_events' and column_name = 'event_key') then
+    if exists (select event_key from public.national_offer_events
+               where event_key is not null group by event_key having count(*) > 1) then
+      raise exception 'national_offer_events has duplicate event_key values; resolve them before applying this migration';
+    end if;
+    execute 'create unique index if not exists national_offer_events_event_key_key
+               on public.national_offer_events (event_key) where event_key is not null';
+  end if;
+end;
+$$;
+
 -- 11. Scan feedback --------------------------------------------------------------------------------------------------
 alter table public.national_source_scans
   add column if not exists visual_summary jsonb;
