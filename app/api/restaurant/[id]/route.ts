@@ -4,7 +4,7 @@ import jwt from "jsonwebtoken";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getStorageUrl } from "@/lib/storage-url";
 
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key";
+const JWT_SECRET = process.env.JWT_SECRET as string;
 
 export async function GET(
   request: Request,

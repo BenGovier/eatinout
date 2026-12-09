@@ -7,7 +7,7 @@ import { render } from "@react-email/render";
 import NewOfferSubmissionEmail from "@/utils/email-templates/NewOfferSubmissionEmail";
 import sendEmail from "@/lib/sendEmail";
 
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key";
+const JWT_SECRET = process.env.JWT_SECRET as string;
 
 /**
  * Calculate offer status based on dates and manual deactivation

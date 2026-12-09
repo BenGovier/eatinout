@@ -8,7 +8,7 @@ import { generateUniqueRestaurantSlug } from "@/lib/restaurant-slug";
 import { DEFAULT_MAP_CENTER_LAT_LNG } from "@/lib/constants";
 import { getStorageUrl, getStorageFileName } from "@/lib/storage-url";
 
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key";
+const JWT_SECRET = process.env.JWT_SECRET as string;
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
 
 export async function GET(request: Request) {
