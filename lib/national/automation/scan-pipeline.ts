@@ -11,10 +11,6 @@ import {
   findTermsLinks,
   identityTokens,
   type TermsPage,
-  type PromotionPage,
-  findPromotionLinks,
-  prioritisePromotionLinks,
-  MAX_LINKED_PROMOTION_PAGES,
   MAX_LINKED_TERMS_PAGES,
   matchManualOffer,
   OPENAI_OUTPUT_SCHEMA,
@@ -68,33 +64,6 @@ export type BrandContext = {
   knownOffers: { offerKey: string; title: string }[]
   /** Dates previously verified for each offer key (published automation offer, else latest approved candidate). */
   verifiedDates?: Record<string, VerifiedDates>
-  /** Offer keys with a candidate awaiting review, so their detail pages are fetched first. */
-  reviewOfferKeys?: string[]
-}
-
-/** Linked promotion detail pages handled in one scan. Stored with the image summary for the scan history. */
-export type LinkedPromotionSummary = {
-  discovered: number
-  scanned: number
-  unavailable: number
-  overBudget: number
-  overLimit: number
-  /** Pages not read, for administrator review. */
-  skipped: { url: string; reason: PromotionPage["reason"] }[]
-}
-
-export function summariseLinkedPromotions(pages: PromotionPage[]): LinkedPromotionSummary {
-  return {
-    discovered: pages.length,
-    scanned: pages.filter((page) => page.status === "read").length,
-    unavailable: pages.filter((page) => page.reason === "unavailable").length,
-    overBudget: pages.filter((page) => page.reason === "over_budget").length,
-    overLimit: pages.filter((page) => page.reason === "over_limit").length,
-    skipped: pages
-      .filter((page) => page.status !== "read")
-      .slice(0, 10)
-      .map((page) => ({ url: page.url.slice(0, 200), reason: page.reason })),
-  }
 }
 
 export type RecordExtractionInput = {
@@ -176,8 +145,6 @@ export type VisualSummary = {
 }
 
 export type SourceScanSummary = {
-  /** Present when the page linked to promotion detail pages. */
-  linkedPromotions?: LinkedPromotionSummary
   sourceId: string
   outcome: "recorded" | "lease_lost" | "source_changed"
   scanStatus: RecordExtractionInput["scanStatus"]
@@ -230,23 +197,14 @@ export const MIN_MAIN_PAGE_SHARE = 0.4
  * MIN_MAIN_PAGE_SHARE, terms pages fill the rest, and only then does the offer page get any remaining space. A
  * terms page cut short here is marked truncated so its promotion is held back unless its expiry was still verified.
  */
-export function prepareExtractionContent(
-  mainMarkdown: string,
-  termsPages: TermsPage[],
-  budget: number,
-  promotionPages: PromotionPage[] = [],
-): string {
+export function prepareExtractionContent(mainMarkdown: string, termsPages: TermsPage[], budget: number): string {
   const minMain = Math.min(mainMarkdown.length, Math.floor(budget * MIN_MAIN_PAGE_SHARE))
   let room = Math.max(0, budget - minMain)
   const blocks: string[] = []
-  const linked = [
-    ...promotionPages.map((page) => ({ page, label: "Linked promotion page" })),
-    ...termsPages.map((page) => ({ page, label: "Linked terms page" })),
-  ]
-  for (const { page, label } of linked) {
+  for (const page of termsPages) {
     if (page.status !== "read" || !page.markdown) continue
     const context = page.context.slice(0, 200).replace(/"/g, "'")
-    const block = `${label}: ${page.url}\nLinked from: "${page.linkText}" near "${context}"\n\n${page.markdown}`
+    const block = `Linked terms page: ${page.url}\nLinked from: "${page.linkText}" near "${context}"\n\n${page.markdown}`
     const kept = block.slice(0, room)
     if (kept.length < block.length) page.truncated = true
     if (kept.length > 0) blocks.push(kept)
@@ -285,42 +243,26 @@ export function withPreviousDates(candidate: VerifiedCandidate, previous: Verifi
  */
 async function scrapeLinkedPage(
   deps: PipelineDeps,
-  input: {
-    runId: string
-    leaseOwner: string
-    source: ScanSource
-    url: string
-    unsettled: string[]
-    index: number
-    kind?: "terms" | "promotion"
-    /** Set when the page was refused for budget rather than for availability. */
-    onBudget?: () => void
-  },
+  input: { runId: string; leaseOwner: string; source: ScanSource; url: string; unsettled: string[]; index: number },
 ): Promise<string | null> {
   const { store, config } = deps
   const { runId, leaseOwner, source, url, unsettled, index } = input
   if (!config.firecrawlApiKey) return null
   const target = await checkTarget(url, source.allowed_host, deps.resolve)
   if (!target.ok) return null
-  const key =
-    input.kind === "promotion" ? `promotion:${index}` : `terms${index === 0 ? "" : `:${index}`}`
   const reservation = await store.reserve({
     provider: "firecrawl",
-    idempotencyKey: `scrape:${runId}:${source.id}:${key}`,
+    idempotencyKey: `scrape:${runId}:${source.id}:terms${index === 0 ? "" : `:${index}`}`,
     scanRunId: runId,
     sourceId: source.id,
     estimatedCredits: FIRECRAWL_CREDITS_RESERVED_PER_SCRAPE,
     estimatedCostPence: firecrawlCostPence(config, FIRECRAWL_CREDITS_RESERVED_PER_SCRAPE),
   })
-  if (!reservation.allowed || !reservation.usageId) {
-    input.onBudget?.()
-    return null
-  }
+  if (!reservation.allowed || !reservation.usageId) return null
   const usageId = reservation.usageId
   const auth = await store.authorize(usageId, leaseOwner)
   if (!auth.allowed) {
     await store.settle(usageId, { kind: "released" })
-    input.onBudget?.()
     return null
   }
   const scraped = await deps.scrape({ url: target.url, apiKey: config.firecrawlApiKey })
@@ -412,9 +354,6 @@ export async function scanSource(
   let imagePage: ImagePage | null = null
   let imageOffers: OfferForMatching[] | null = null
   let visualSummary: VisualSummary | undefined
-  let linkedSummary: LinkedPromotionSummary | undefined
-  let brandCache: BrandContext | null = null
-  const getBrand = async () => (brandCache ??= await store.brandContext(source.brand_id))
 
   const record = async (
     partial: Omit<RecordExtractionInput, "runId" | "leaseOwner" | "sourceId" | "expected" | "candidates"> & {
@@ -475,7 +414,6 @@ export async function scanSource(
       ...(check ? { check } : {}),
       ...(withdrawn ? { withdrawn } : {}),
       ...(visualSummary ? { visual: visualSummary } : {}),
-      ...(linkedSummary ? { linkedPromotions: linkedSummary } : {}),
     }
   }
   const fail = (errorCode: string, httpStatus: number | null = null, errorMessage: string | null = null) =>
@@ -554,68 +492,6 @@ export async function scanSource(
       truncated: Boolean(fetched && fetched.length > LINKED_PAGE_MAX_CHARS),
     })
   }
-
-  // ---- Promotion detail pages (bounded) -------------------------------------------------------------
-  // Only links from this listing page to individual promotions on the approved host are followed, one level deep,
-  // up to MAX_LINKED_PROMOTION_PAGES under the same budget reservations and host checks. Offers expiring soon or
-  // awaiting review go first. A page not read is recorded with its reason and never causes a withdrawal.
-  const promotionLinks = findPromotionLinks(scraped.markdown, pageUrl, source.allowed_host).filter(
-    (link) => !termsPages.some((page) => page.url === link.url),
-  )
-  const promotionPages: PromotionPage[] = []
-  if (promotionLinks.length > 0) {
-    const brandInfo = await getBrand()
-    const review = new Set(brandInfo.reviewOfferKeys ?? [])
-    const ordered = prioritisePromotionLinks(
-      promotionLinks,
-      brandInfo.knownOffers.map((offer) => ({
-        title: offer.title,
-        endsOn: brandInfo.verifiedDates?.[offer.offerKey]?.endsOn ?? null,
-        needsReview: review.has(offer.offerKey),
-      })),
-      new Date().toISOString().slice(0, 10),
-    )
-    let termsFetched = termsPages.filter((page) => page.status === "read").length
-    for (const [index, link] of ordered.entries()) {
-      let overBudget = false
-      const fetched =
-        index < MAX_LINKED_PROMOTION_PAGES
-          ? await scrapeLinkedPage(deps, {
-              runId, leaseOwner, source, url: link.url, unsettled, index, kind: "promotion",
-              onBudget: () => { overBudget = true },
-            })
-          : null
-      promotionPages.push({
-        url: link.url,
-        linkText: link.text,
-        context: link.context,
-        status: fetched ? "read" : "unavailable",
-        markdown: fetched ? fetched.slice(0, LINKED_PAGE_MAX_CHARS) : null,
-        truncated: Boolean(fetched && fetched.length > LINKED_PAGE_MAX_CHARS),
-        reason: fetched ? "read" : index >= MAX_LINKED_PROMOTION_PAGES ? "over_limit" : overBudget ? "over_budget" : "unavailable",
-      })
-      // A detail page's own terms link is followed too, attributed to the promotion through the listing card text.
-      if (!fetched) continue
-      for (const termsLink of findTermsLinks(fetched, link.url, source.allowed_host)) {
-        if (termsPages.length >= MAX_TERMS_LINKS) break
-        if (termsPages.some((page) => page.url === termsLink.url)) continue
-        const terms =
-          termsFetched < MAX_LINKED_TERMS_PAGES
-            ? await scrapeLinkedPage(deps, { runId, leaseOwner, source, url: termsLink.url, unsettled, index: termsPages.length })
-            : null
-        if (terms) termsFetched += 1
-        termsPages.push({
-          url: termsLink.url,
-          linkText: termsLink.text || link.text,
-          context: `${link.text} ${link.context} | ${termsLink.context}`.slice(0, 1600),
-          status: terms ? "read" : "unavailable",
-          markdown: terms ? terms.slice(0, LINKED_PAGE_MAX_CHARS) : null,
-          truncated: Boolean(terms && terms.length > LINKED_PAGE_MAX_CHARS),
-        })
-      }
-    }
-    linkedSummary = summariseLinkedPromotions(promotionPages)
-  }
   // ---- Promotional images (reading only) ------------------------------------------------------------
   // Downloaded before change detection so new artwork is noticed even when the page text is unchanged. Downloads
   // cost no provider budget; only reading an image the cache does not already hold does.
@@ -628,8 +504,6 @@ export async function scanSource(
   const fingerprintParts = [
     normalised,
     ...termsPages.map((page) => `${page.url}\n${page.markdown ? normaliseContent(page.markdown) : "unavailable"}`),
-    // Pages skipped for the limit or budget are fingerprinted as unavailable, so a later full read is a change.
-    ...promotionPages.map((page) => `promotion:${page.url}\n${page.markdown ? normaliseContent(page.markdown) : "unavailable"}`),
   ]
   if (visual && visual.images.length > 0) {
     fingerprintParts.push(
@@ -853,7 +727,7 @@ export async function scanSource(
   // Individual images that could not be read are covered by a screenshot of the whole page, before extraction.
   if (imagesIncomplete) await readScreenshot()
 
-  const brand = await getBrand()
+  const brand = await store.brandContext(source.brand_id)
   const overhead = EXTRACTION_SYSTEM_PROMPT.length + buildExtractionUserMessage({ brandName: brand.brandName, pageUrl: target.url, content: "" }).length
   const maxOutputTokens = deps.limits.maxOutputTokensPerExtraction
 
@@ -875,12 +749,7 @@ export async function scanSource(
       ),
     ]
     const mainContent = sections.length > 0 ? [scraped.markdown, ...sections].join("\n\n---\n\n") : scraped.markdown
-    const pageContent = prepareExtractionContent(
-      mainContent,
-      termsPages,
-      contentBudgetChars(deps.limits.maxInputTokensPerExtraction, overhead),
-      promotionPages,
-    )
+    const pageContent = prepareExtractionContent(mainContent, termsPages, contentBudgetChars(deps.limits.maxInputTokensPerExtraction, overhead))
     const user = buildExtractionUserMessage({ brandName: brand.brandName, pageUrl: target.url, content: pageContent })
     const estimatedInputTokens = estimateTokens(EXTRACTION_SYSTEM_PROMPT) + estimateTokens(user)
 
@@ -936,7 +805,6 @@ export async function scanSource(
       pageUrl,
       links,
       termsPages,
-      promotionPages,
     })
     if (!parsed.ok) return { ok: false, code: parsed.code, status: "failed" }
     return { ok: true, parsed, mainContent, pageContent }
@@ -957,14 +825,7 @@ export async function scanSource(
   if (!extraction.ok) return changedButNotExtracted(extraction.code, extraction.status)
   const { parsed, mainContent, pageContent } = extraction
 
-  const textOnly = [
-    scraped.markdown,
-    ...promotionPages.map((page) => page.markdown ?? ""),
-    ...termsPages.map((page) => page.markdown ?? ""),
-  ].join("\n")
-  // A promotion detail page skipped, unavailable, over budget or cut short means an offer described only there may
-  // be absent from this extraction, so the check is incomplete and nothing is withdrawn.
-  const promotionPagesComplete = promotionPages.every((page) => page.status === "read" && !page.truncated)
+  const textOnly = [scraped.markdown, ...termsPages.map((page) => page.markdown ?? "")].join("\n")
   const candidates = dedupeCandidates(reconcileOfferKeys(parsed.candidates, brand.knownOffers))
     .slice(0, 25)
     .map((candidate) => withPreviousDates(candidate, brand.verifiedDates?.[candidate.offerKey]))
@@ -1013,11 +874,7 @@ export async function scanSource(
       // The main page leads the extraction content, so it was read in full only if the content starts with all of
       // it. Unread promotional imagery also makes the check incomplete, so an offer shown only in artwork that could
       // not be read is never treated as withdrawn.
-      complete:
-        pageContent.startsWith(mainContent) &&
-        parsed.candidates.length <= 25 &&
-        !(visualSummary?.incomplete ?? false) &&
-        promotionPagesComplete,
+      complete: pageContent.startsWith(mainContent) && parsed.candidates.length <= 25 && !(visualSummary?.incomplete ?? false),
       offerKeys: candidates.map((candidate) => candidate.offer_key),
     },
   )

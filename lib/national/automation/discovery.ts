@@ -27,7 +27,6 @@ import {
   type SourceScanSummary,
   type VerifiedDates,
   type VisualSummary,
-  type LinkedPromotionSummary,
 } from "./scan-pipeline"
 import { emptyRenewal, isNotInstalled, renewFromPendingCandidates, type RenewalSummary } from "@/lib/national/merchant-management"
 import { datesOptional, londonDate } from "./date-readiness"
@@ -126,7 +125,6 @@ export function databaseStore(db: SupabaseClient): ScanStore {
         manualOffers: offerRows.filter((row) => row.origin === "manual").map((row) => ({ id: row.id, title: row.title })),
         knownOffers: [...known].map(([offerKey, title]) => ({ offerKey, title })),
         verifiedDates: previouslyVerifiedDates(offerRows, candidateRows),
-        reviewOfferKeys: candidateRows.filter((row) => row.review_status === "pending").map((row) => row.offer_key),
       }
     },
     async recordExtraction(input) {
@@ -184,11 +182,7 @@ export type ManualScanResult =
     }
 
 /** Stores what the image-reading step did, so the scan history shows it. Never fails the scan. */
-async function saveVisualSummary(
-  db: SupabaseClient,
-  sourceScanId: string,
-  visual: Partial<VisualSummary> & { linkedPromotions?: LinkedPromotionSummary },
-) {
+async function saveVisualSummary(db: SupabaseClient, sourceScanId: string, visual: VisualSummary) {
   const { error } = await db.from("national_source_scans").update({ visual_summary: visual }).eq("id", sourceScanId)
   if (error && !isNotInstalled(error)) {
     console.error("[national-automation] visual_summary_save_failed", { source_scan_id: sourceScanId, code: error.code })
@@ -452,20 +446,7 @@ async function runScan(
       summaries.push(summary)
       if (summary.visual) {
         console.info("[national-automation] visual_extraction", { run_id: runId, source_id: source.id, ...summary.visual })
-      }
-      if (summary.linkedPromotions) {
-        console.info("[national-automation] linked_promotions", {
-          run_id: runId,
-          source_id: source.id,
-          discovered: summary.linkedPromotions.discovered,
-          scanned: summary.linkedPromotions.scanned,
-        })
-      }
-      if (summary.sourceScanId && (summary.visual || summary.linkedPromotions)) {
-        await saveVisualSummary(db, summary.sourceScanId, {
-          ...(summary.visual ?? {}),
-          ...(summary.linkedPromotions ? { linkedPromotions: summary.linkedPromotions } : {}),
-        })
+        if (summary.sourceScanId) await saveVisualSummary(db, summary.sourceScanId, summary.visual)
       }
       if (summary.imageSync) {
         const { outcomes: _outcomes, ...imageSync } = summary.imageSync
