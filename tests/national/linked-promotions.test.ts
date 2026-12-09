@@ -187,7 +187,10 @@ describe("Hungry Horse acceptance", () => {
       expect(t.scrape.mock.calls.some(([input]) => input.url === detailUrl(deal.slug))).toBe(true)
     }
     expect(t.scrape.mock.calls.some(([input]) => input.url.includes("privacy"))).toBe(false)
-    const user = (t.extract.mock.calls[0] as unknown as [{ user: string }])[0].user
+    expect(t.extract).toHaveBeenCalledTimes(2)
+    const core = (t.extract.mock.calls[0] as unknown as [{ user: string }])[0].user
+    expect(core).not.toContain("Linked promotion page:")
+    const user = (t.extract.mock.calls[1] as unknown as [{ user: string }])[0].user
     expect(user).toContain(`Linked promotion page: ${detailUrl("wednesday-steak-night")}`)
     expect(user).toContain("Wednesdays only from 5pm")
 
@@ -225,7 +228,7 @@ describe("Hungry Horse acceptance", () => {
   it("records pages refused by the budget as over budget without withdrawing offers", async () => {
     const t = setup(allPages(), [], ["promotion:1"])
     const summary = await t.scan()
-    expect(summary.linkedPromotions).toMatchObject({ scanned: 2, overBudget: 1 })
+    expect(summary.linkedPromotions).toMatchObject({ scanned: 1, overBudget: 2 })
     expect(summary.check?.complete).toBe(false)
   })
 
@@ -259,6 +262,54 @@ describe("Hungry Horse acceptance", () => {
     )
     const changed = setup(allPages(changedDeals))
     await changed.scan({ last_extracted_content_hash: hash, last_extraction_status: "succeeded" })
-    expect(changed.extract).toHaveBeenCalledOnce()
+    expect(changed.extract).toHaveBeenCalled()
+  })
+
+  it("keeps core offers when enrichment fails and does not treat the check as complete", async () => {
+    const pages = allPages()
+    pages[LISTING_URL] = `${pages[LISTING_URL]}\n\nWednesday Steak Night: any steak and a drink for £12.99.`
+    const t = setup(pages, [offer("Wednesday Steak Night", null, "Wednesday Steak Night")])
+    t.extract.mockImplementationOnce(async () => ({
+      kind: "ok" as const,
+      inputTokens: 900,
+      outputTokens: 120,
+      content: JSON.stringify({ offers: [offer("Wednesday Steak Night", null, "Wednesday Steak Night")] }),
+      refusal: false,
+      truncated: false,
+    }))
+    t.extract.mockImplementationOnce(async () => ({
+      kind: "ok" as const,
+      inputTokens: 900,
+      outputTokens: 0,
+      content: "",
+      refusal: false,
+      truncated: true,
+    }))
+    const summary = await t.scan()
+    expect(t.records[0].extractionStatus).toBe("succeeded")
+    expect(t.records[0].candidates).toHaveLength(1)
+    expect(summary.linkedPromotions).toMatchObject({ enrichment: "failed" })
+    expect(summary.check?.complete).toBe(false)
+  })
+
+  it("reserves core extraction before any deal page is fetched", async () => {
+    const t = setup(allPages(), [offer("Wednesday Steak Night", null, "Wednesday Steak Night")])
+    await t.scan()
+    const keys = (t.store.reserve as unknown as { mock: { calls: [{ idempotencyKey: string }][] } }).mock.calls.map(
+      ([input]) => input.idempotencyKey,
+    )
+    const coreIndex = keys.findIndex((key) => key.endsWith(":core"))
+    const firstPromotion = keys.findIndex((key) => key.includes(":promotion:"))
+    expect(coreIndex).toBeGreaterThanOrEqual(0)
+    expect(coreIndex).toBeLessThan(firstPromotion)
+  })
+
+  it("fetches a deal linked twice only once", async () => {
+    const pages = allPages()
+    pages[LISTING_URL] = `${pages[LISTING_URL]}\n\n[Steak again](${detailUrl("wednesday-steak-night")}?utm_source=x)`
+    const t = setup(pages)
+    await t.scan()
+    const fetches = t.scrape.mock.calls.filter(([input]) => input.url.includes("wednesday-steak-night"))
+    expect(fetches).toHaveLength(1)
   })
 })

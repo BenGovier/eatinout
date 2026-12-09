@@ -81,10 +81,22 @@ export type LinkedPromotionSummary = {
   overLimit: number
   /** Pages not read, for administrator review. */
   skipped: { url: string; reason: PromotionPage["reason"] }[]
+  /** The enrichment extraction over the detail pages. Core offers from the listing page never depend on it. */
+  enrichment?: "succeeded" | "failed" | "over_budget" | "not_needed"
+  /** True when any detail page was not read in full or enrichment did not succeed; nothing is withdrawn then. */
+  incomplete?: boolean
 }
 
-export function summariseLinkedPromotions(pages: PromotionPage[]): LinkedPromotionSummary {
+export function summariseLinkedPromotions(
+  pages: PromotionPage[],
+  enrichment: NonNullable<LinkedPromotionSummary["enrichment"]> = "not_needed",
+): LinkedPromotionSummary {
+  const read = pages.filter((page) => page.status === "read")
   return {
+    enrichment,
+    incomplete:
+      pages.some((page) => page.status !== "read" || page.truncated) ||
+      (read.length > 0 && enrichment !== "succeeded"),
     discovered: pages.length,
     scanned: pages.filter((page) => page.status === "read").length,
     unavailable: pages.filter((page) => page.reason === "unavailable").length,
@@ -147,7 +159,12 @@ export type PipelineDeps = {
   extract: ExtractFn
   resolve: HostResolver
   config: ProviderConfig
-  limits: { maxInputTokensPerExtraction: number; maxOutputTokensPerExtraction: number }
+  limits: {
+    maxInputTokensPerExtraction: number
+    maxOutputTokensPerExtraction: number
+    /** Estimated spend one merchant scan may use including linked-page enrichment. Defaults to SCAN_ALLOWANCE_PENCE. */
+    scanAllowancePence?: number
+  }
   /**
    * Visual offer extraction (reading promotional artwork). Absent or null: the scan reads page text only, exactly
    * as before. `transcriptions` caches readings by image content hash; null disables the cache.
@@ -224,6 +241,20 @@ export const LINKED_PAGE_MAX_CHARS = 20_000
 export const MAX_TERMS_LINKS = 10
 /** Share of the extraction content budget always kept for the offer page itself. */
 export const MIN_MAIN_PAGE_SHARE = 0.4
+/** Default estimated spend per merchant scan (30p). Core extraction is held first; enrichment uses what remains. */
+export const SCAN_ALLOWANCE_PENCE = 30
+
+/** One canonical form per page so the same detail page is never fetched twice (case, trailing slash, query, hash). */
+export function canonicalLinkUrl(url: string): string {
+  try {
+    const parsed = new URL(url)
+    parsed.hash = ""
+    parsed.search = ""
+    return `${parsed.protocol}//${parsed.host.toLowerCase()}${parsed.pathname.replace(/\/+$/, "").toLowerCase()}`
+  } catch {
+    return url
+  }
+}
 
 /**
  * Model input for one offer page. Promotion terms come first in the budget: the offer page keeps at least
@@ -295,6 +326,8 @@ async function scrapeLinkedPage(
     kind?: "terms" | "promotion"
     /** Set when the page was refused for budget rather than for availability. */
     onBudget?: () => void
+    /** Reservation function that counts spend against the merchant scan allowance. */
+    reserve?: ScanStore["reserve"]
   },
 ): Promise<string | null> {
   const { store, config } = deps
@@ -304,7 +337,8 @@ async function scrapeLinkedPage(
   if (!target.ok) return null
   const key =
     input.kind === "promotion" ? `promotion:${index}` : `terms${index === 0 ? "" : `:${index}`}`
-  const reservation = await store.reserve({
+  const reserve = input.reserve ?? ((reserveInput: ReserveInput) => store.reserve(reserveInput))
+  const reservation = await reserve({
     provider: "firecrawl",
     idempotencyKey: `scrape:${runId}:${source.id}:${key}`,
     scanRunId: runId,
@@ -405,7 +439,22 @@ export async function scanSource(
     onImages?: (page: ImagePage, offers: OfferForMatching[] | null) => Promise<ImageSyncSummary | void>
   },
 ): Promise<SourceScanSummary> {
-  const { store, config } = deps
+  const { config } = deps
+  // Spend counts each reservation until it settles, then its actual cost, so the 5-credit scrape reservation does not
+  // count against the allowance once the page is known to have cost 1 credit. Unsettled usage keeps its estimate.
+  const estimates = new Map<string, number>()
+  let spentPence = 0
+  const store: ScanStore = Object.assign(Object.create(deps.store) as ScanStore, {
+    settle: (async (usageId, outcome) => {
+      const estimate = estimates.get(usageId)
+      if (estimate !== undefined) {
+        estimates.delete(usageId)
+        spentPence += (outcome.kind === "committed" ? outcome.costPence : 0) - estimate
+      }
+      return deps.store.settle(usageId, outcome)
+    }) as ScanStore["settle"],
+  })
+  const trackedDeps: PipelineDeps = { ...deps, store }
   const { runId, leaseOwner, source } = input
   const unsettled: string[] = []
   const expected = { url: source.url, allowed_host: source.allowed_host, brand_id: source.brand_id, verified_at: source.verified_at }
@@ -415,6 +464,18 @@ export async function scanSource(
   let linkedSummary: LinkedPromotionSummary | undefined
   let brandCache: BrandContext | null = null
   const getBrand = async () => (brandCache ??= await store.brandContext(source.brand_id))
+  // Estimated spend of this merchant scan. Core work is never refused by the allowance; linked-page fetching and
+  // enrichment only run while the allowance still covers them.
+  const allowancePence = deps.limits.scanAllowancePence ?? SCAN_ALLOWANCE_PENCE
+  const reserve: ScanStore["reserve"] = async (reserveInput) => {
+    const result = await deps.store.reserve(reserveInput)
+    if (result.allowed) {
+      spentPence += reserveInput.estimatedCostPence
+      if (result.usageId) estimates.set(result.usageId, reserveInput.estimatedCostPence)
+    }
+    return result
+  }
+  const withinAllowance = (pence: number) => spentPence + pence <= allowancePence
 
   const record = async (
     partial: Omit<RecordExtractionInput, "runId" | "leaseOwner" | "sourceId" | "expected" | "candidates"> & {
@@ -487,7 +548,7 @@ export async function scanSource(
   if (!target.ok) return fail(target.code)
 
   // ---- Firecrawl -------------------------------------------------------------------------------
-  const scrapeReservation = await store.reserve({
+  const scrapeReservation = await reserve({
     provider: "firecrawl",
     idempotencyKey: `scrape:${runId}:${source.id}`,
     scanRunId: runId,
@@ -543,7 +604,7 @@ export async function scanSource(
   for (const [index, link] of findTermsLinks(scraped.markdown, pageUrl, source.allowed_host).slice(0, MAX_TERMS_LINKS).entries()) {
     const fetched =
       index < MAX_LINKED_TERMS_PAGES
-        ? await scrapeLinkedPage(deps, { runId, leaseOwner, source, url: link.url, unsettled, index })
+        ? await scrapeLinkedPage(trackedDeps, { runId, leaseOwner, source, url: link.url, unsettled, index, reserve })
         : null
     termsPages.push({
       url: link.url,
@@ -559,10 +620,40 @@ export async function scanSource(
   // Only links from this listing page to individual promotions on the approved host are followed, one level deep,
   // up to MAX_LINKED_PROMOTION_PAGES under the same budget reservations and host checks. Offers expiring soon or
   // awaiting review go first. A page not read is recorded with its reason and never causes a withdrawal.
-  const promotionLinks = findPromotionLinks(scraped.markdown, pageUrl, source.allowed_host).filter(
-    (link) => !termsPages.some((page) => page.url === link.url),
-  )
+  // The listing page's own terms pages are the core extraction's terms, exactly as before linked pages existed.
+  const coreTermsPages = [...termsPages]
+  // Links are deduplicated by canonical URL before anything is fetched: against each other, the listing page and
+  // the terms pages already handled.
+  const seenLinks = new Set([canonicalLinkUrl(pageUrl), ...termsPages.map((page) => canonicalLinkUrl(page.url))])
+  const promotionLinks = findPromotionLinks(scraped.markdown, pageUrl, source.allowed_host).filter((link) => {
+    const key = canonicalLinkUrl(link.url)
+    if (seenLinks.has(key)) return false
+    seenLinks.add(key)
+    return true
+  })
   const promotionPages: PromotionPage[] = []
+  const fetchPence = firecrawlCostPence(config, FIRECRAWL_CREDITS_RESERVED_PER_SCRAPE)
+  const fullExtractionPence = openaiCostPence(
+    config,
+    deps.limits.maxInputTokensPerExtraction,
+    deps.limits.maxOutputTokensPerExtraction,
+  )
+  // The core extraction's budget is held before any linked page is fetched, so enrichment can never use it up.
+  let coreHold: string | null = null
+  let linkedBlocked = false
+  if (promotionLinks.length > 0 && config.openaiApiKey) {
+    const hold = await reserve({
+      provider: "openai",
+      idempotencyKey: `extract:${runId}:${source.id}:core`,
+      scanRunId: runId,
+      sourceId: source.id,
+      estimatedInputTokens: deps.limits.maxInputTokensPerExtraction,
+      maxOutputTokens: deps.limits.maxOutputTokensPerExtraction,
+      estimatedCostPence: fullExtractionPence,
+    })
+    if (hold.allowed && hold.usageId) coreHold = hold.usageId
+    else linkedBlocked = true
+  }
   if (promotionLinks.length > 0) {
     const brandInfo = await getBrand()
     const review = new Set(brandInfo.reviewOfferKeys ?? [])
@@ -577,14 +668,17 @@ export async function scanSource(
     )
     let termsFetched = termsPages.filter((page) => page.status === "read").length
     for (const [index, link] of ordered.entries()) {
-      let overBudget = false
+      // A page is fetched only while the allowance still covers it and the enrichment extraction that reads it.
+      let overBudget = index < MAX_LINKED_PROMOTION_PAGES && (linkedBlocked || !withinAllowance(fetchPence + fullExtractionPence))
       const fetched =
-        index < MAX_LINKED_PROMOTION_PAGES
-          ? await scrapeLinkedPage(deps, {
-              runId, leaseOwner, source, url: link.url, unsettled, index, kind: "promotion",
+        index < MAX_LINKED_PROMOTION_PAGES && !overBudget
+          ? await scrapeLinkedPage(trackedDeps, {
+              runId, leaseOwner, source, url: link.url, unsettled, index, kind: "promotion", reserve,
               onBudget: () => { overBudget = true },
             })
           : null
+      // Once the provider budget refuses one page, the rest are not attempted.
+      if (overBudget) linkedBlocked = true
       promotionPages.push({
         url: link.url,
         linkText: link.text,
@@ -598,10 +692,12 @@ export async function scanSource(
       if (!fetched) continue
       for (const termsLink of findTermsLinks(fetched, link.url, source.allowed_host)) {
         if (termsPages.length >= MAX_TERMS_LINKS) break
-        if (termsPages.some((page) => page.url === termsLink.url)) continue
+        const termsKey = canonicalLinkUrl(termsLink.url)
+        if (seenLinks.has(termsKey)) continue
+        seenLinks.add(termsKey)
         const terms =
-          termsFetched < MAX_LINKED_TERMS_PAGES
-            ? await scrapeLinkedPage(deps, { runId, leaseOwner, source, url: termsLink.url, unsettled, index: termsPages.length })
+          termsFetched < MAX_LINKED_TERMS_PAGES && !linkedBlocked && withinAllowance(fetchPence + fullExtractionPence)
+            ? await scrapeLinkedPage(trackedDeps, { runId, leaseOwner, source, url: termsLink.url, unsettled, index: termsPages.length, reserve })
             : null
         if (terms) termsFetched += 1
         termsPages.push({
@@ -645,6 +741,7 @@ export async function scanSource(
   const unreadImages = visual?.images.some((image) => image.status === "unread") ?? false
 
   if (source.last_extraction_status === "succeeded" && source.last_extracted_content_hash === fingerprint && !unreadImages) {
+    if (coreHold) await store.settle(coreHold, { kind: "released" })
     if (visual) visualSummary = summariseVisual(visual, false, "not_needed")
     return record({
       scanStatus: "unchanged",
@@ -657,8 +754,15 @@ export async function scanSource(
     }, undefined, { mode: "unchanged", complete: true, offerKeys: [] })
   }
 
-  const changedButNotExtracted = (errorCode: string, extractionStatus: "failed" | "skipped") =>
-    record({
+  const releaseCoreHold = async () => {
+    if (!coreHold) return
+    const held = coreHold
+    coreHold = null
+    await store.settle(held, { kind: "released" })
+  }
+  const changedButNotExtracted = async (errorCode: string, extractionStatus: "failed" | "skipped") => {
+    await releaseCoreHold()
+    return record({
       scanStatus: "changed",
       httpStatus: scraped.siteStatus,
       errorCode,
@@ -667,6 +771,7 @@ export async function scanSource(
       evidenceExcerpt: excerpt,
       extractionStatus,
     })
+  }
 
   // ---- OpenAI ----------------------------------------------------------------------------------
   if (!config.openaiApiKey) {
@@ -677,7 +782,7 @@ export async function scanSource(
 
   const visionCall: VisionCall = async ({ images, user, estimatedInputTokens, idempotencyKey }) => {
     const maxOutputTokens = deps.limits.maxOutputTokensPerExtraction
-    const reservation = await store.reserve({
+    const reservation = await reserve({
       provider: "openai",
       idempotencyKey,
       scanRunId: runId,
@@ -765,7 +870,7 @@ export async function scanSource(
       screenshotState = "skipped"
       return
     }
-    const shotReservation = await store.reserve({
+    const shotReservation = await reserve({
       provider: "firecrawl",
       idempotencyKey: `scrape:${runId}:${source.id}:screenshot`,
       scanRunId: runId,
@@ -862,7 +967,17 @@ export async function scanSource(
     | { ok: false; code: string; status: "failed" | "skipped" }
 
   // Image readings follow the page text as labelled sections, so their quotes can be verified like page text.
-  const extractWith = async (sources: VisualSource[], attempt: string): Promise<Extraction> => {
+  // Core extraction reads the listing page and its own terms only (the Stage 1 content). Enrichment re-reads it with
+  // the linked detail pages and can only add to or improve what the core found.
+  type ExtractionScope = { terms: TermsPage[]; pages: PromotionPage[]; useCoreHold: boolean }
+  const coreScope: ExtractionScope = { terms: coreTermsPages, pages: [], useCoreHold: true }
+  const extractWith = async (
+    sources: VisualSource[],
+    attempt: string,
+    scope: ExtractionScope = coreScope,
+  ): Promise<Extraction> => {
+    const termsPages = scope.terms
+    const promotionPages = scope.pages
     const sections = [
       ...imageTextSections(
         sources.filter((item) => item.kind === "image").map((item) => ({ url: item.imageUrl, text: item.text })),
@@ -884,15 +999,19 @@ export async function scanSource(
     const user = buildExtractionUserMessage({ brandName: brand.brandName, pageUrl: target.url, content: pageContent })
     const estimatedInputTokens = estimateTokens(EXTRACTION_SYSTEM_PROMPT) + estimateTokens(user)
 
-    const aiReservation = await store.reserve({
-      provider: "openai",
-      idempotencyKey: `extract:${runId}:${source.id}:${fingerprint}${attempt}`,
-      scanRunId: runId,
-      sourceId: source.id,
-      estimatedInputTokens,
-      maxOutputTokens,
-      estimatedCostPence: openaiCostPence(config, estimatedInputTokens, maxOutputTokens),
-    })
+    const held = scope.useCoreHold ? coreHold : null
+    if (held) coreHold = null
+    const aiReservation = held
+      ? { allowed: true, result: "allowed" as ReserveResult, usageId: held }
+      : await reserve({
+          provider: "openai",
+          idempotencyKey: `extract:${runId}:${source.id}:${fingerprint}${attempt}`,
+          scanRunId: runId,
+          sourceId: source.id,
+          estimatedInputTokens,
+          maxOutputTokens,
+          estimatedCostPence: openaiCostPence(config, estimatedInputTokens, maxOutputTokens),
+        })
     if (!aiReservation.allowed || !aiReservation.usageId) return { ok: false, code: aiReservation.result, status: "skipped" }
     const aiUsage = aiReservation.usageId
 
@@ -957,6 +1076,25 @@ export async function scanSource(
   if (!extraction.ok) return changedButNotExtracted(extraction.code, extraction.status)
   const { parsed, mainContent, pageContent } = extraction
 
+  // Enrichment runs only after the core result is safe, and its failure never removes a core offer.
+  let enrichedCandidates: typeof parsed.candidates = []
+  let enrichment: NonNullable<LinkedPromotionSummary["enrichment"]> = "not_needed"
+  if (promotionPages.some((page) => page.status === "read")) {
+    if (!withinAllowance(fullExtractionPence)) {
+      enrichment = "over_budget"
+    } else {
+      const enriched = await extractWith(visualSources, ":linked", { terms: termsPages, pages: promotionPages, useCoreHold: false })
+      if (enriched.ok) {
+        enrichment = "succeeded"
+        enrichedCandidates = enriched.parsed.candidates
+      } else {
+        enrichment = enriched.status === "skipped" ? "over_budget" : "failed"
+      }
+    }
+  }
+  if (promotionPages.length > 0) linkedSummary = summariseLinkedPromotions(promotionPages, enrichment)
+  const allCandidates = [...enrichedCandidates, ...parsed.candidates]
+
   const textOnly = [
     scraped.markdown,
     ...promotionPages.map((page) => page.markdown ?? ""),
@@ -964,8 +1102,9 @@ export async function scanSource(
   ].join("\n")
   // A promotion detail page skipped, unavailable, over budget or cut short means an offer described only there may
   // be absent from this extraction, so the check is incomplete and nothing is withdrawn.
-  const promotionPagesComplete = promotionPages.every((page) => page.status === "read" && !page.truncated)
-  const candidates = dedupeCandidates(reconcileOfferKeys(parsed.candidates, brand.knownOffers))
+  const promotionPagesComplete = !(linkedSummary?.incomplete ?? false)
+  // Enrichment versions come first so a detail-page reading wins over the listing-page one for the same offer.
+  const candidates = dedupeCandidates(reconcileOfferKeys(allCandidates, brand.knownOffers))
     .slice(0, 25)
     .map((candidate) => withPreviousDates(candidate, brand.verifiedDates?.[candidate.offerKey]))
     .map((candidate) => {
@@ -1015,7 +1154,8 @@ export async function scanSource(
       // not be read is never treated as withdrawn.
       complete:
         pageContent.startsWith(mainContent) &&
-        parsed.candidates.length <= 25 &&
+        candidates.length <= 25 &&
+        allCandidates.length <= 50 &&
         !(visualSummary?.incomplete ?? false) &&
         promotionPagesComplete,
       offerKeys: candidates.map((candidate) => candidate.offer_key),

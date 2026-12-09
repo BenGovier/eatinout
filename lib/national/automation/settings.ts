@@ -34,7 +34,7 @@ export const DEFAULT_SETTINGS: AutomationSettings = {
   auto_publication_enabled: false,
   auto_expiry_enabled: false,
   daily_summary_enabled: false,
-  monthly_budget_pence: 5000,
+  monthly_budget_pence: 10000,
   daily_firecrawl_credit_limit: 150,
   monthly_firecrawl_credit_limit: 4500,
   max_sources_per_run: 10,
