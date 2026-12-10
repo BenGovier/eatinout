@@ -1,6 +1,6 @@
 import { Star } from "lucide-react"
 
-const reviews = [
+export const reviews = [
     { quote: "Saved £27 on our first meal.", name: "Ben G.", location: "Preston" },
     { quote: "Used it once and it paid for itself.", name: "Sarah M.", location: "Blackpool" },
     { quote: "No faff. Just showed the code.", name: "James T.", location: "Lytham" },

@@ -37,7 +37,9 @@ export function BigBrandMerchantCard({ merchant }: { merchant: PublicMerchantSum
     >
       <div className="relative aspect-[16/9] w-full bg-gray-100">
         {merchant.main_image_url ? (
-          <Image src={merchant.main_image_url} alt="" fill sizes="(max-width: 640px) 82vw, 320px" className="object-cover" />
+          <div className="merchant-card-media absolute inset-0 overflow-hidden">
+            <Image src={merchant.main_image_url} alt="" fill sizes="(max-width: 640px) 82vw, 320px" className="object-cover" />
+          </div>
         ) : (
           <div aria-hidden="true" className="flex h-full w-full items-center justify-center bg-[#DC3545]/5">
             <Store className="h-8 w-8 text-[#DC3545]/40" />

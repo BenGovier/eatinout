@@ -1,10 +1,18 @@
+import type { Metadata } from "next"
 import { redirect } from "next/navigation"
 import { cookies } from "next/headers"
+import { unstable_cache } from "next/cache"
 import jwt from "jsonwebtoken"
-import AsignupPage from "./asignup/page"
-import AsignupLayout from "./asignup/layout"
+import { listMerchantSummaries, type PublicMerchantSummary } from "@/lib/national/merchants"
+import { HomePage } from "@/components/homepage/home-page"
 
 const JWT_SECRET = process.env.JWT_SECRET as string
+
+export const metadata: Metadata = {
+  title: "EatinOut | Eat out more. Spend less.",
+  description:
+    "Free offers from your favourite national restaurant brands, plus even more savings at local restaurants with EatinOut membership.",
+}
 
 const ROLE_DESTINATIONS: Record<string, string> = {
   user: "/restaurants",
@@ -30,6 +38,18 @@ async function getSignedInDestination(): Promise<string | null> {
   }
 }
 
+// Same 30-second freshness as /api/big-brands, so paused or expired offers drop off quickly. Errors are not cached.
+const getHomeMerchants = unstable_cache(() => listMerchantSummaries(), ["home-national-merchants"], { revalidate: 30 })
+
+async function loadMerchants(): Promise<{ merchants: PublicMerchantSummary[]; failed: boolean }> {
+  try {
+    return { merchants: await getHomeMerchants(), failed: false }
+  } catch (error) {
+    console.error("[home] National merchant lookup failed:", error instanceof Error ? error.message : error)
+    return { merchants: [], failed: true }
+  }
+}
+
 export default async function RootPage() {
   const destination = await getSignedInDestination()
 
@@ -38,9 +58,6 @@ export default async function RootPage() {
     redirect(destination)
   }
 
-  return (
-    <AsignupLayout>
-      <AsignupPage />
-    </AsignupLayout>
-  )
+  const { merchants, failed } = await loadMerchants()
+  return <HomePage merchants={merchants} failed={failed} />
 }

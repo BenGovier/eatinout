@@ -1,0 +1,193 @@
+/* Homepage-scoped design tokens and motion. Nothing here leaks outside .eo-home. */
+.eo-home {
+  --eo-red: #df002b;
+  --eo-red-hover: #bf0024;
+  --eo-ink: #191714;
+  --eo-muted: #57534f;
+  --eo-cream: #fbf6f0;
+  --eo-pink: #fce9ec;
+  --eo-white: #ffffff;
+  --eo-line: #e8e0d9;
+  /* Tailwind v3 cannot apply /opacity modifiers to var() colours, so translucent shades are tokens. */
+  --eo-white-95: rgba(255, 255, 255, 0.95);
+  --eo-white-90: rgba(255, 255, 255, 0.9);
+  --eo-white-85: rgba(255, 255, 255, 0.85);
+  --eo-white-80: rgba(255, 255, 255, 0.8);
+  --eo-white-10: rgba(255, 255, 255, 0.1);
+  --eo-ink-85: rgba(25, 23, 20, 0.85);
+  --eo-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  background-color: var(--eo-white);
+  color: var(--eo-ink);
+}
+
+.eo-home .eo-hero-overlay {
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.94) 0%, rgba(0, 0, 0, 0.72) 34%, transparent 76%);
+}
+@media (min-width: 768px) {
+  .eo-home .eo-hero-overlay {
+    background: linear-gradient(90deg, rgba(0, 0, 0, 0.84) 0%, rgba(0, 0, 0, 0.45) 43%, transparent 78%);
+  }
+}
+
+/* Buttons: press feedback and arrow nudge */
+.eo-home .eo-btn {
+  transition: background-color 180ms var(--eo-ease), border-color 180ms var(--eo-ease), color 180ms var(--eo-ease),
+    transform 150ms var(--eo-ease);
+}
+.eo-home .eo-btn:active {
+  transform: scale(0.97);
+}
+.eo-home .eo-arrow {
+  transition: transform 220ms var(--eo-ease);
+}
+.eo-home .eo-btn:hover .eo-arrow,
+.eo-home .eo-btn:focus-visible .eo-arrow,
+.eo-home a:hover > .eo-arrow {
+  transform: translateX(3px);
+}
+
+/* Signature underline beneath "Spend less." */
+.eo-home .eo-underline {
+  position: relative;
+  display: inline-block;
+}
+.eo-home .eo-underline::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 8%;
+  bottom: -0.08em;
+  height: 0.12em;
+  border-radius: 999px;
+  background: var(--eo-red);
+  transform-origin: left center;
+}
+
+/* Hero entrance: completes in ~1s, never blocks interaction */
+@media (prefers-reduced-motion: no-preference) {
+  .eo-home .eo-hero-img {
+    animation: eo-settle 1000ms var(--eo-ease) both;
+  }
+  .eo-home .eo-line > span {
+    display: inline-block;
+    animation: eo-line-up 560ms var(--eo-ease) both;
+  }
+  .eo-home .eo-line:nth-child(2) > span {
+    animation-delay: 110ms;
+  }
+  .eo-home .eo-underline::after {
+    animation: eo-draw 420ms var(--eo-ease) 520ms both;
+  }
+  .eo-home .eo-fade {
+    animation: eo-fade-up 480ms var(--eo-ease) both;
+    animation-delay: var(--eo-delay, 280ms);
+  }
+}
+
+@keyframes eo-settle {
+  from { transform: scale(1.06); }
+  to { transform: scale(1); }
+}
+@keyframes eo-line-up {
+  from { transform: translateY(105%); }
+  to { transform: translateY(0); }
+}
+@keyframes eo-draw {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes eo-fade-up {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Section reveals: scroll-driven where supported, otherwise content is simply shown. No JS. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .eo-home .eo-reveal {
+      animation: eo-fade-up linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 30%;
+    }
+    .eo-home .eo-reveal-2 { animation-range: entry 8% entry 38%; }
+    .eo-home .eo-reveal-3 { animation-range: entry 16% entry 46%; }
+  }
+}
+
+/* Brand marquee (desktop) */
+.eo-home .eo-marquee {
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
+}
+.eo-home .eo-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: eo-marquee var(--eo-marquee-duration, 40s) linear infinite;
+}
+.eo-home .eo-marquee:hover .eo-marquee-track,
+.eo-home .eo-marquee[data-offscreen="true"] .eo-marquee-track {
+  animation-play-state: paused;
+}
+/* Keyboard users: stop and reset so the focused logo can be scrolled into view. */
+.eo-home .eo-marquee:focus-within .eo-marquee-track {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .eo-home .eo-marquee {
+    overflow-x: auto;
+  }
+  .eo-home .eo-marquee-track {
+    animation: none;
+  }
+  .eo-home .eo-marquee-copy {
+    display: none;
+  }
+}
+@keyframes eo-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+/* Merchant cards: restrained lift and photo zoom on hover-capable devices only */
+.eo-home .eo-card {
+  transition: transform 260ms var(--eo-ease), box-shadow 260ms var(--eo-ease);
+}
+.eo-home .eo-card .merchant-card-media img {
+  transition: transform 350ms var(--eo-ease);
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .eo-home .eo-card:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 14px 30px -16px rgba(25, 23, 20, 0.35);
+  }
+  .eo-home .eo-card:hover .merchant-card-media img {
+    transform: scale(1.04);
+  }
+}
+
+/* Sticky mobile CTA */
+.eo-home .eo-sticky {
+  transition: transform 260ms var(--eo-ease), opacity 200ms var(--eo-ease);
+}
+.eo-home .eo-sticky[data-visible="false"] {
+  transform: translateY(110%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.eo-home .eo-scroller {
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.eo-home .eo-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eo-home *,
+  .eo-home *::after {
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
