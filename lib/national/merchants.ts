@@ -10,7 +10,7 @@ const OFFER_LOOKUP_LIMIT = 5000
 // Explicit public-safe columns only. Destinations, voucher codes, tracking and admin fields are never selected.
 const BRAND_BASE_COLUMNS = "id, name, slug, description, logo_url"
 const BRAND_IMAGE_COLUMNS = "main_image_url, main_image_small_url"
-const OFFER_COLUMNS = "id, brand_id, title, deal_label, description, terms, starts_at, ends_at"
+const OFFER_COLUMNS = "id, brand_id, title, deal_label, description, terms, offer_image_url, starts_at, ends_at"
 
 type BrandRow = {
   id: string
@@ -29,9 +29,21 @@ type OfferRow = {
   deal_label: string | null
   description: string | null
   terms: string | null
+  offer_image_url?: string | null
   starts_at: string | null
   ends_at: string | null
   review_due_at?: string | null
+}
+
+export const FEATURED_OFFER_LIMIT = 12
+
+/** A live offer with authorised imagery, for the homepage savings carousel. */
+export type FeaturedOffer = {
+  id: string
+  title: string
+  deal_label: string
+  image_url: string
+  brand: { name: string; slug: string; logo_url: string | null }
 }
 
 export type PublicMerchantOffer = {
@@ -171,7 +183,58 @@ export function buildMerchantSummaries(brands: BrandRow[], offers: OfferRow[], n
   return summaries.sort((a, b) => collator.compare(a.name, b.name) || a.id.localeCompare(b.id))
 }
 
-export async function listMerchantSummaries(nowDate = new Date()): Promise<PublicMerchantSummary[]> {
+/**
+ * Live offers that have real imagery (the offer's own authorised image, else the merchant's main image),
+ * interleaved one per merchant per round so a single brand cannot fill the carousel.
+ */
+export function buildFeaturedOffers(
+  brands: BrandRow[],
+  offers: OfferRow[],
+  now: number,
+  limit = FEATURED_OFFER_LIMIT,
+): FeaturedOffer[] {
+  const rowsById = new Map(offers.map((o) => [o.id, o]))
+  const queues: FeaturedOffer[][] = []
+  const publicBrands = brands
+    .filter(isPublicBrand)
+    .sort((a, b) => collator.compare(a.name, b.name) || a.id.localeCompare(b.id))
+
+  for (const brand of publicBrands) {
+    const live = toPublicOffers(
+      offers.filter((o) => o.brand_id === brand.id),
+      now,
+    )
+    const fallbackImage = brandImage(brand, "small")
+    const queue: FeaturedOffer[] = []
+    for (const offer of live) {
+      const image = publicImageUrl(rowsById.get(offer.id)?.offer_image_url) ?? fallbackImage
+      if (!image) continue
+      queue.push({
+        id: offer.id,
+        title: offer.title,
+        deal_label: offer.deal_label,
+        image_url: image,
+        brand: { name: brand.name.trim(), slug: brand.slug, logo_url: publicImageUrl(brand.logo_url) },
+      })
+    }
+    if (queue.length > 0) queues.push(queue)
+  }
+
+  const featured: FeaturedOffer[] = []
+  for (let round = 0; featured.length < limit; round++) {
+    let added = false
+    for (const queue of queues) {
+      if (round < queue.length && featured.length < limit) {
+        featured.push(queue[round])
+        added = true
+      }
+    }
+    if (!added) break
+  }
+  return featured
+}
+
+async function loadPublicCatalogue(nowDate: Date) {
   const client = await getClient()
   const brands = await selectBrands(client, (q) => q.limit(BRAND_LOOKUP_LIMIT))
   const offers = await selectLiveOffers(
@@ -179,7 +242,21 @@ export async function listMerchantSummaries(nowDate = new Date()): Promise<Publi
     brands.filter(isPublicBrand).map((b) => b.id),
     nowDate.toISOString(),
   )
+  return { brands, offers }
+}
+
+export async function listMerchantSummaries(nowDate = new Date()): Promise<PublicMerchantSummary[]> {
+  const { brands, offers } = await loadPublicCatalogue(nowDate)
   return buildMerchantSummaries(brands, offers, nowDate.getTime())
+}
+
+/** Merchant summaries and carousel offers from one catalogue read, so both always agree on what is live. */
+export async function listHomeCatalogue(
+  nowDate = new Date(),
+): Promise<{ merchants: PublicMerchantSummary[]; featuredOffers: FeaturedOffer[] }> {
+  const { brands, offers } = await loadPublicCatalogue(nowDate)
+  const now = nowDate.getTime()
+  return { merchants: buildMerchantSummaries(brands, offers, now), featuredOffers: buildFeaturedOffers(brands, offers, now) }
 }
 
 /** Returns the merchant with every live offer, or null when no active merchant has the slug. */

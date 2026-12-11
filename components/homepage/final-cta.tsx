@@ -4,7 +4,7 @@ import { HOME_ROUTES } from "@/components/homepage/routes"
 
 export function FinalCta() {
   return (
-    <section id="final-cta" aria-labelledby="final-heading" className="eo-container eo-join">
+    <section id="final-cta" aria-labelledby="final-heading" className="eo-container eo-join" data-reveal>
       <h2 id="final-heading" className="text-balance">
         Your next meal out
         <br />

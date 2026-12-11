@@ -8,12 +8,17 @@ const steps = [
 
 export function HowItWorks() {
   return (
-    <section id="how-it-works" aria-labelledby="how-heading" className="eo-container eo-how scroll-mt-20">
+    <section
+      id="how-it-works"
+      aria-labelledby="how-heading"
+      className="eo-container eo-how scroll-mt-20"
+      data-reveal
+    >
       <h2 id="how-heading">How EatinOut works</h2>
       <p className="eo-strap">Three steps. Zero faff.</p>
       <ol className="eo-steps">
         {steps.map((step, i) => (
-          <li key={step.title} className="eo-step">
+          <li key={step.title} className="eo-step" style={{ ["--eo-step" as string]: i }}>
             <span className="eo-step-icon">
               <step.icon aria-hidden="true" strokeWidth={1.8} />
             </span>

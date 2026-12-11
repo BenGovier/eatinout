@@ -1,6 +1,8 @@
 import "./home.css"
 import "@/app/asignup/asignup-styles.css"
-import type { PublicMerchantSummary } from "@/lib/national/merchants"
+import type { FeaturedOffer, PublicMerchantSummary } from "@/lib/national/merchants"
+import { OfferCarousel } from "@/components/homepage/offer-carousel"
+import { HomeMotion } from "@/components/homepage/home-motion"
 import { Footer } from "@/components/asignup/footer"
 import { HomeHeader } from "@/components/homepage/home-header"
 import { HomeHero } from "@/components/homepage/home-hero"
@@ -27,7 +29,14 @@ function toShowcase(merchants: PublicMerchantSummary[]) {
   return { brands, brandNames }
 }
 
-export function HomePage({ merchants }: { merchants: PublicMerchantSummary[]; failed: boolean }) {
+export function HomePage({
+  merchants,
+  featuredOffers,
+}: {
+  merchants: PublicMerchantSummary[]
+  featuredOffers: FeaturedOffer[]
+  failed: boolean
+}) {
   const { brands, brandNames } = toShowcase(merchants)
   return (
     <div className="eo-home min-h-screen font-sans">
@@ -35,6 +44,7 @@ export function HomePage({ merchants }: { merchants: PublicMerchantSummary[]; fa
       <main>
         <HomeHero brands={brands} brandNames={brandNames} />
         <CategoryRoutes />
+        <OfferCarousel offers={featuredOffers} />
         <HowItWorks />
         <LocalMembership />
         <FinalCta />
@@ -45,6 +55,7 @@ export function HomePage({ merchants }: { merchants: PublicMerchantSummary[]; fa
         <Footer />
       </div>
       <HomeTracking />
+      <HomeMotion />
     </div>
   )
 }

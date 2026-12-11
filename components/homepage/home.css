@@ -108,32 +108,35 @@
   min-width: 300px;
 }
 
-/* Logo showcase */
+/* Logo showcase: the logo artwork is the tile, edge to edge, so there is no nested white box. */
+.eo-home .eo-logo-caption {
+  margin: 0 16px 12px;
+  color: var(--eo-red);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
 .eo-home .eo-logos {
-  --eo-tile-w: 138px;
-  --eo-tile-h: 72px;
-  --eo-logo-h: 62px;
-  --eo-logo-gap: 12px;
+  --eo-tile: 110px;
+  --eo-logo-gap: 14px;
   position: relative;
-  width: min(850px, 100%);
-  margin: 0 auto 18px;
-  padding: 0 0 22px;
-  overflow: hidden;
+  width: min(90vw, 1600px);
+  margin: 0 auto 22px;
+  padding: 0 0 26px;
 }
 .eo-home .eo-logo-row {
-  overflow: hidden;
-  padding: 5px 0;
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
-  mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 0;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent);
 }
 .eo-home .eo-logo-track {
   display: flex;
   width: max-content;
-  animation: eo-logo-slide var(--eo-logo-duration, 28s) linear infinite;
-  will-change: transform;
-}
-.eo-home .eo-logo-row-reverse .eo-logo-track {
-  animation-direction: reverse;
 }
 .eo-home .eo-logo-group {
   display: flex;
@@ -143,26 +146,29 @@
   list-style: none;
 }
 .eo-home .eo-logo-tile {
-  display: flex;
   flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: var(--eo-tile-w);
-  height: var(--eo-tile-h);
-  padding: 0 8px;
-  border: 1px solid #eeeae5;
-  border-radius: 13px;
+  width: var(--eo-tile);
+  height: var(--eo-tile);
+  overflow: hidden;
+  border-radius: 18px;
   background: var(--eo-white);
+  box-shadow: 0 0 0 1px rgba(20, 21, 27, 0.07), 0 6px 18px -10px rgba(20, 21, 27, 0.25);
+  transition: transform 200ms var(--eo-ease);
+}
+.eo-home .eo-logo-tile:hover {
+  transform: translateY(-3px);
 }
 .eo-home .eo-logo-tile img {
-  width: auto;
-  max-width: 100%;
-  height: var(--eo-logo-h);
-  object-fit: contain;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 .eo-home .eo-logo-toggle {
   position: absolute;
-  right: 16px;
+  right: 6%;
   bottom: 0;
   z-index: 2;
   display: grid;
@@ -175,26 +181,6 @@
   color: #454545;
   box-shadow: 0 2px 9px rgba(0, 0, 0, 0.07);
 }
-.eo-home .eo-logos:hover .eo-logo-track,
-.eo-home .eo-logos:focus-within .eo-logo-track,
-.eo-home .eo-logos[data-offscreen="true"] .eo-logo-track {
-  animation-play-state: paused;
-}
-/* Paused by the user: stop motion entirely and hand the rows to native horizontal swipe. */
-.eo-home .eo-logos[data-paused="true"] .eo-logo-row {
-  overflow-x: auto;
-  -webkit-mask-image: none;
-  mask-image: none;
-  scrollbar-width: thin;
-}
-.eo-home .eo-logos[data-paused="true"] .eo-logo-track {
-  animation: none;
-  transform: none;
-  will-change: auto;
-}
-.eo-home .eo-logos[data-paused="true"] .eo-logo-duplicate {
-  display: none;
-}
 /* Roster too small to overflow: one centred static row, no repetition and no controls. */
 .eo-home .eo-logos[data-static="true"] {
   padding-bottom: 0;
@@ -203,21 +189,11 @@
   -webkit-mask-image: none;
   mask-image: none;
 }
-.eo-home .eo-logos[data-static="true"] .eo-logo-track {
-  width: auto;
-  justify-content: center;
-  animation: none;
-  transform: none;
-}
 .eo-home .eo-logos[data-static="true"] .eo-logo-group {
   flex-wrap: wrap;
   justify-content: center;
+  width: 100%;
   padding: 0 16px;
-}
-.eo-home .eo-logos[data-static="true"] .eo-logo-duplicate,
-.eo-home .eo-logos[data-static="true"] .eo-logo-row-reverse,
-.eo-home .eo-logos[data-static="true"] .eo-logo-toggle {
-  display: none;
 }
 .eo-home .eo-logo-fallback {
   margin: 0 16px 20px;
@@ -225,10 +201,157 @@
   font-size: 15px;
   line-height: 1.45;
 }
-@keyframes eo-logo-slide {
-  to {
-    transform: translateX(-50%);
-  }
+
+/* Offer carousel */
+.eo-home .eo-offers {
+  padding: 40px 0 8px;
+}
+.eo-home .eo-offers-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.eo-home .eo-offers h2 {
+  margin: 0;
+  font-size: 36px;
+  font-weight: 850;
+  line-height: 1.06;
+  letter-spacing: -0.045em;
+}
+.eo-home .eo-offers-nav {
+  display: flex;
+  gap: 8px;
+}
+.eo-home .eo-offers-nav button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--eo-line);
+  border-radius: 50%;
+  background: var(--eo-white);
+  color: var(--eo-ink);
+  transition: background-color 160ms var(--eo-ease), transform 160ms var(--eo-ease);
+}
+.eo-home .eo-offers-nav button:hover {
+  background: var(--eo-pink);
+}
+.eo-home .eo-offers-nav button:active {
+  transform: scale(0.94);
+}
+.eo-home .eo-offer-track {
+  display: flex;
+  gap: 14px;
+  margin: 0;
+  padding: 4px max(24px, calc((100vw - 1132px) / 2)) 18px;
+  overflow-x: auto;
+  list-style: none;
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: max(24px, calc((100vw - 1132px) / 2));
+  overscroll-behavior-x: contain;
+}
+.eo-home .eo-offer {
+  flex: 0 0 300px;
+  scroll-snap-align: start;
+}
+.eo-home .eo-offer-link {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--eo-white);
+  box-shadow: 0 0 0 1px var(--eo-line);
+  transition: transform 220ms var(--eo-ease), box-shadow 220ms var(--eo-ease);
+}
+.eo-home .eo-offer-link:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 0 0 1px var(--eo-line), 0 14px 28px -16px rgba(20, 21, 27, 0.35);
+}
+.eo-home .eo-offer-link:active {
+  transform: scale(0.99);
+}
+.eo-home .eo-offer-media {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--eo-line);
+}
+.eo-home .eo-offer-media > img:first-child {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 400ms var(--eo-ease);
+}
+.eo-home .eo-offer-link:hover .eo-offer-media > img:first-child {
+  transform: scale(1.05);
+}
+.eo-home .eo-offer-logo {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  object-fit: cover;
+  background: var(--eo-white);
+  box-shadow: 0 0 0 2px var(--eo-white), 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+.eo-home .eo-offer-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: 14px 16px 16px;
+}
+.eo-home .eo-offer-deal {
+  margin: 0;
+  color: var(--eo-red);
+  font-size: 24px;
+  font-weight: 850;
+  line-height: 1.08;
+  letter-spacing: -0.035em;
+}
+.eo-home .eo-offer-title {
+  display: -webkit-box;
+  margin: 6px 0 14px;
+  overflow: hidden;
+  color: var(--eo-ink);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.eo-home .eo-offer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: auto 0 0;
+}
+.eo-home .eo-offer-brand {
+  overflow: hidden;
+  color: var(--eo-muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.eo-home .eo-offer-cta {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--eo-red);
+  color: var(--eo-white);
+  font-size: 13px;
+  font-weight: 750;
+}
+.eo-home .eo-offer-link:hover .eo-arrow {
+  transform: translateX(3px);
 }
 
 /* Category routes */
@@ -408,19 +531,47 @@
   display: none;
 }
 
-/* Optional single section reveal; content is visible by default and never blocked. */
-@supports (animation-timeline: view()) {
-  .eo-home .eo-reveal {
-    animation: eo-reveal 220ms var(--eo-ease) both;
-    animation-timeline: view();
-    animation-range: entry 0% entry 30%;
+/* Hero entrance: a short stagger. The headline only moves (never fades) so it paints immediately. */
+.eo-home .eo-enter {
+  animation: eo-enter 520ms var(--eo-ease) both;
+  animation-delay: calc(var(--eo-enter, 0) * 70ms);
+}
+.eo-home h1.eo-enter {
+  animation-name: eo-enter-rise;
+}
+@keyframes eo-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
   }
 }
-@keyframes eo-reveal {
+@keyframes eo-enter-rise {
   from {
-    opacity: 0.4;
-    transform: translateY(8px);
+    transform: translateY(10px);
   }
+}
+
+/* Scroll reveals, armed by HomeMotion only after hydration; without JS everything stays visible. */
+.eo-home[data-motion="on"] [data-reveal] {
+  transition: opacity 500ms var(--eo-ease), transform 500ms var(--eo-ease);
+}
+.eo-home[data-motion="on"] [data-reveal]:not([data-revealed]) {
+  opacity: 0;
+  transform: translateY(18px);
+}
+.eo-home[data-motion="on"] .eo-how:not([data-revealed]) .eo-step-icon {
+  transform: scale(0.6);
+  opacity: 0;
+}
+.eo-home[data-motion="on"] .eo-how .eo-step-icon {
+  transition: transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 300ms var(--eo-ease);
+  transition-delay: calc(200ms + var(--eo-step, 0) * 140ms);
+}
+.eo-home .eo-membership picture img {
+  transition: transform 500ms var(--eo-ease);
+}
+.eo-home .eo-membership:hover picture img {
+  transform: scale(1.03);
 }
 
 @media (max-width: 767px) {
@@ -442,22 +593,48 @@
   .eo-home .eo-mobile-break {
     display: initial;
   }
+  .eo-home .eo-logo-caption {
+    margin-bottom: 8px;
+    font-size: 11px;
+  }
+  /* About 3.5 tiles visible on a 390px phone, so the next logo always peeks in. */
   .eo-home .eo-logos {
-    --eo-tile-w: 106px;
-    --eo-tile-h: 62px;
-    --eo-logo-h: 52px;
-    --eo-logo-gap: 9px;
-    margin-bottom: 12px;
-    padding-bottom: 10px;
+    --eo-tile: calc((100vw - 3 * 10px) / 3.6);
+    --eo-logo-gap: 10px;
+    width: 100%;
+    margin-bottom: 14px;
+    padding-bottom: 12px;
   }
   .eo-home .eo-logo-row {
     padding: 4px 0;
+    -webkit-mask-image: none;
+    mask-image: none;
   }
   .eo-home .eo-logo-tile {
-    border-radius: 12px;
+    border-radius: 15px;
   }
   .eo-home .eo-logo-toggle {
-    right: 6px;
+    right: 10px;
+  }
+  .eo-home .eo-offers {
+    padding-top: 30px;
+  }
+  .eo-home .eo-offers h2 {
+    font-size: 27px;
+  }
+  .eo-home .eo-offers-nav {
+    display: none;
+  }
+  .eo-home .eo-offer-track {
+    gap: 12px;
+    padding-inline: 16px;
+    scroll-padding-inline: 16px;
+  }
+  .eo-home .eo-offer {
+    flex-basis: 78%;
+  }
+  .eo-home .eo-offer-deal {
+    font-size: 22px;
   }
   .eo-home .eo-hero-cta {
     width: calc(100% - 48px);
@@ -567,11 +744,10 @@
     transition: none !important;
   }
   .eo-home .eo-logo-row {
-    overflow-x: auto;
     -webkit-mask-image: none;
     mask-image: none;
   }
-  .eo-home .eo-logo-duplicate,
+  .eo-home .eo-logo-group[data-duplicate],
   .eo-home .eo-logo-toggle {
     display: none;
   }

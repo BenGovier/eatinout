@@ -3,7 +3,7 @@ import { redirect } from "next/navigation"
 import { cookies } from "next/headers"
 import { unstable_cache } from "next/cache"
 import jwt from "jsonwebtoken"
-import { listMerchantSummaries, type PublicMerchantSummary } from "@/lib/national/merchants"
+import { listHomeCatalogue, type FeaturedOffer, type PublicMerchantSummary } from "@/lib/national/merchants"
 import { HomePage } from "@/components/homepage/home-page"
 
 const JWT_SECRET = process.env.JWT_SECRET as string
@@ -39,14 +39,18 @@ async function getSignedInDestination(): Promise<string | null> {
 }
 
 // Same 30-second freshness as /api/big-brands, so paused or expired offers drop off quickly. Errors are not cached.
-const getHomeMerchants = unstable_cache(() => listMerchantSummaries(), ["home-national-merchants"], { revalidate: 30 })
+const getHomeCatalogue = unstable_cache(() => listHomeCatalogue(), ["home-national-catalogue"], { revalidate: 30 })
 
-async function loadMerchants(): Promise<{ merchants: PublicMerchantSummary[]; failed: boolean }> {
+async function loadCatalogue(): Promise<{
+  merchants: PublicMerchantSummary[]
+  featuredOffers: FeaturedOffer[]
+  failed: boolean
+}> {
   try {
-    return { merchants: await getHomeMerchants(), failed: false }
+    return { ...(await getHomeCatalogue()), failed: false }
   } catch (error) {
-    console.error("[home] National merchant lookup failed:", error instanceof Error ? error.message : error)
-    return { merchants: [], failed: true }
+    console.error("[home] National catalogue lookup failed:", error instanceof Error ? error.message : error)
+    return { merchants: [], featuredOffers: [], failed: true }
   }
 }
 
@@ -58,6 +62,6 @@ export default async function RootPage() {
     redirect(destination)
   }
 
-  const { merchants, failed } = await loadMerchants()
-  return <HomePage merchants={merchants} failed={failed} />
+  const { merchants, featuredOffers, failed } = await loadCatalogue()
+  return <HomePage merchants={merchants} featuredOffers={featuredOffers} failed={failed} />
 }

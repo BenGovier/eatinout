@@ -3,87 +3,153 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Pause, Play } from "lucide-react"
 
+const SPEED_PX_PER_SECOND = 28
+/** After a swipe or wheel gesture, wait this long before the rows drift again. */
+const RESUME_AFTER_MS = 2500
+
 /**
- * Adds behaviour to server-rendered logo rows: speed derived from the measured roster width,
- * pause/play, pause on touch, offscreen and hidden tabs, and a static layout when nothing overflows.
+ * Drives the rows by scroll position rather than CSS transforms, so the same element can be swiped natively.
+ * Each row holds its segment twice; wrapping by exactly one segment width makes the loop seamless in both directions.
  */
-export function LogoShowcaseMotion({
-  isStatic,
-  initialDuration,
-  speed,
-  children,
-}: {
-  isStatic: boolean
-  initialDuration: number
-  speed: number
-  children: ReactNode
-}) {
+export function LogoShowcaseMotion({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   const [paused, setPaused] = useState(false)
-  const [offscreen, setOffscreen] = useState(false)
-  const [fits, setFits] = useState(isStatic)
-  const [duration, setDuration] = useState(initialDuration)
+  const pausedRef = useRef(false)
 
   useEffect(() => {
-    const el = ref.current
-    if (!el || isStatic) return
+    pausedRef.current = paused
+  }, [paused])
+
+  useEffect(() => {
+    const root = ref.current
+    if (!root) return
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
+    const rows = [...root.querySelectorAll<HTMLElement>(".eo-logo-row")].map((el) => ({
+      el,
+      direction: el.dataset.direction === "reverse" ? -1 : 1,
+      position: 0,
+      segment: 0,
+    }))
+
+    let hovering = false
+    let focused = false
+    let visible = true
+    let interactingUntil = 0
+    let frame = 0
+    let last = 0
 
     const measure = () => {
-      const group = el.querySelector<HTMLElement>(".eo-logo-group")
-      if (!group) return
-      const width = group.getBoundingClientRect().width
-      setFits(width <= el.clientWidth)
-      setDuration(Math.max(8, width / speed))
-    }
-    measure()
-    const resize = new ResizeObserver(measure)
-    resize.observe(el)
-
-    const intersection = new IntersectionObserver(([entry]) => setOffscreen(!entry.isIntersecting))
-    intersection.observe(el)
-
-    const onVisibility = () => {
-      if (document.hidden) setOffscreen(true)
-      else {
-        const rect = el.getBoundingClientRect()
-        setOffscreen(!(rect.bottom > 0 && rect.top < window.innerHeight))
+      for (const row of rows) {
+        const group = row.el.querySelector<HTMLElement>(".eo-logo-group")
+        const previous = row.segment
+        row.segment = group ? group.offsetWidth : 0
+        if (!previous && row.segment) {
+          row.position = row.direction === -1 ? row.segment : 0
+          row.el.scrollLeft = row.position
+        }
       }
     }
+
+    const wrap = (row: (typeof rows)[number]) => {
+      if (!row.segment) return
+      if (row.position >= row.segment) row.position -= row.segment
+      else if (row.position < 0) row.position += row.segment
+    }
+
+    const tick = (time: number) => {
+      const dt = last ? Math.min(time - last, 64) / 1000 : 0
+      last = time
+      const userActive = time < interactingUntil
+      const moving = !pausedRef.current && !hovering && !focused && visible && !reducedMotion.matches && !userActive
+
+      for (const row of rows) {
+        if (!row.segment) continue
+        if (moving) {
+          row.position += row.direction * SPEED_PX_PER_SECOND * dt
+          wrap(row)
+          row.el.scrollLeft = row.position
+        } else {
+          // Follow manual swipes and keep the loop endless in either direction once the gesture settles.
+          row.position = row.el.scrollLeft
+          if (!userActive && (row.position >= row.segment || row.position <= 0)) {
+            wrap(row)
+            if (row.position === 0) row.position = row.segment
+            row.el.scrollLeft = row.position
+          }
+        }
+      }
+      frame = requestAnimationFrame(tick)
+    }
+
+    const markInteraction = () => {
+      interactingUntil = performance.now() + RESUME_AFTER_MS
+    }
+    const onEnter = (event: PointerEvent) => {
+      if (event.pointerType === "mouse") hovering = true
+    }
+    const onLeave = () => {
+      hovering = false
+    }
+    const onFocusIn = () => {
+      focused = true
+    }
+    const onFocusOut = () => {
+      focused = root.contains(document.activeElement)
+    }
+
+    measure()
+    const resize = new ResizeObserver(measure)
+    for (const row of rows) resize.observe(row.el)
+    const intersection = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting && !document.hidden
+    })
+    intersection.observe(root)
+    const onVisibility = () => {
+      visible = !document.hidden
+    }
+
+    root.addEventListener("pointerenter", onEnter)
+    root.addEventListener("pointerleave", onLeave)
+    root.addEventListener("focusin", onFocusIn)
+    root.addEventListener("focusout", onFocusOut)
+    for (const row of rows) {
+      row.el.addEventListener("pointerdown", markInteraction, { passive: true })
+      row.el.addEventListener("touchmove", markInteraction, { passive: true })
+      row.el.addEventListener("wheel", markInteraction, { passive: true })
+    }
     document.addEventListener("visibilitychange", onVisibility)
+    frame = requestAnimationFrame(tick)
 
     return () => {
+      cancelAnimationFrame(frame)
       resize.disconnect()
       intersection.disconnect()
+      root.removeEventListener("pointerenter", onEnter)
+      root.removeEventListener("pointerleave", onLeave)
+      root.removeEventListener("focusin", onFocusIn)
+      root.removeEventListener("focusout", onFocusOut)
+      for (const row of rows) {
+        row.el.removeEventListener("pointerdown", markInteraction)
+        row.el.removeEventListener("touchmove", markInteraction)
+        row.el.removeEventListener("wheel", markInteraction)
+      }
       document.removeEventListener("visibilitychange", onVisibility)
     }
-  }, [isStatic, speed])
-
-  const staticLayout = isStatic || fits
+  }, [])
 
   return (
-    <div
-      ref={ref}
-      className="eo-logos"
-      data-static={staticLayout ? "true" : "false"}
-      data-paused={paused ? "true" : "false"}
-      data-offscreen={offscreen ? "true" : "false"}
-      style={{ ["--eo-logo-duration" as string]: `${duration.toFixed(1)}s` }}
-      onTouchStart={(event) => {
-        if (!(event.target as Element).closest("button")) setPaused(true)
-      }}
-    >
+    <div ref={ref} className="eo-logos" data-paused={paused ? "true" : "false"}>
       {children}
-      {!staticLayout && (
-        <button
-          type="button"
-          className="eo-logo-toggle"
-          aria-pressed={paused}
-          aria-label={paused ? "Play logo animation" : "Pause logo animation"}
-          onClick={() => setPaused((value) => !value)}
-        >
-          {paused ? <Play className="h-4 w-4" aria-hidden="true" /> : <Pause className="h-4 w-4" aria-hidden="true" />}
-        </button>
-      )}
+      <button
+        type="button"
+        className="eo-logo-toggle"
+        aria-pressed={paused}
+        aria-label={paused ? "Play logo animation" : "Pause logo animation"}
+        onClick={() => setPaused((value) => !value)}
+      >
+        {paused ? <Play className="h-4 w-4" aria-hidden="true" /> : <Pause className="h-4 w-4" aria-hidden="true" />}
+      </button>
     </div>
   )
 }

@@ -23,7 +23,7 @@ const categories = [
 
 export function CategoryRoutes() {
   return (
-    <section aria-label="Offer categories" className="eo-container">
+    <section aria-label="Offer categories" className="eo-container" data-reveal>
       <div className="eo-categories">
         {categories.map((category) => {
           const [first, ...rest] = category.title.split(" ")

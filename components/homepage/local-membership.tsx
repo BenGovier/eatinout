@@ -4,7 +4,7 @@ import { HOME_ROUTES } from "@/components/homepage/routes"
 
 export function LocalMembership() {
   return (
-    <section aria-labelledby="local-heading" className="eo-container">
+    <section aria-labelledby="local-heading" className="eo-container" data-reveal>
       <div className="eo-membership eo-reveal">
         <picture>
           <source
