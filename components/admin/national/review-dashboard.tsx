@@ -3,7 +3,7 @@
 import { useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
-import { AlertCircle, CalendarClock, CheckCircle2, ChevronRight, EyeOff, Loader2, RefreshCw, ScanSearch, Wrench } from "lucide-react"
+import { AlertCircle, CalendarClock, CheckCircle2, ChevronRight, EyeOff, Loader2, RefreshCw, ScanSearch, Tags, Wrench } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
@@ -25,11 +25,17 @@ const KIND: Record<ReviewItemKind, { label: string; icon: typeof EyeOff; tone: s
   deadline_soon: { label: "Due soon", icon: CalendarClock, tone: "border-amber-200 bg-amber-50 text-amber-800" },
   renewal_review: { label: "Renewal check", icon: RefreshCw, tone: "border-blue-200 bg-blue-50 text-blue-700" },
   scan_failed: { label: "Scan failed", icon: ScanSearch, tone: "border-orange-200 bg-orange-50 text-orange-800" },
+  classification_review: { label: "Categories needed", icon: Tags, tone: "border-border bg-muted text-foreground" },
   setup: { label: "Setup", icon: Wrench, tone: "border-border bg-muted text-muted-foreground" },
 }
 
 const FILTERS: { value: "all" | ReviewItemKind; label: string; count: (c: Dashboard["counts"]) => number }[] = [
-  { value: "all", label: "All", count: (c) => c.hidden + c.deadlineSoon + c.renewalReview + c.scanFailed + c.setup },
+  {
+    value: "all",
+    label: "All",
+    count: (c) => c.hidden + c.deadlineSoon + c.renewalReview + c.scanFailed + (c.classificationReview ?? 0) + c.setup,
+  },
+  { value: "classification_review", label: "Categories", count: (c) => c.classificationReview ?? 0 },
   { value: "hidden", label: "Hidden", count: (c) => c.hidden },
   { value: "deadline_soon", label: "Due soon", count: (c) => c.deadlineSoon },
   { value: "renewal_review", label: "Renewal checks", count: (c) => c.renewalReview },
@@ -91,7 +97,10 @@ export function ItemRow({ item, onDone }: { item: ReviewItem; onDone: () => void
           <p className="text-pretty text-sm leading-relaxed text-muted-foreground">{item.detail}</p>
           {item.dueAt && item.kind !== "setup" ? (
             <p className="text-xs text-muted-foreground">
-              {item.kind === "renewal_review" || item.kind === "scan_failed" ? "Raised" : "Deadline"} {formatDate(item.dueAt)}
+              {item.kind === "renewal_review" || item.kind === "scan_failed" || item.kind === "classification_review"
+                ? "Raised"
+                : "Deadline"}{" "}
+              {formatDate(item.dueAt)}
             </p>
           ) : null}
           {result ? (

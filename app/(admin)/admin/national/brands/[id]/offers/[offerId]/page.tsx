@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
+import { OfferCategoriesCard } from "@/components/admin/national/offer-categories-card"
 import {
   OfferCardPreviewPanel,
   type EditorBrand,
@@ -1243,6 +1244,8 @@ export default function AdminNationalOfferEditorPage() {
         hasUnsavedChanges={isDirty}
         onChanged={onPublicationChanged}
       />
+
+      <OfferCategoriesCard brandId={brandId} offerId={offerId} />
     </div>
   )
 }

@@ -19,6 +19,7 @@ import { describeAutomationReason, storedArtworkUrl } from "@/lib/national/autom
 import { assessDates, DATE_STATUS_LABEL, londonInstant, type DateFields } from "@/lib/national/automation/date-readiness"
 import { DbDiagnosticDetails, readDiagnostic } from "@/components/admin/national/db-diagnostic-details"
 import { ReprocessAction } from "@/components/admin/national/reprocess-action"
+import { CategoryPicker } from "@/components/admin/national/category-picker"
 
 type Extracted = Record<string, unknown>
 export type Candidate = {
@@ -284,6 +285,7 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
   const [includeDestination, setIncludeDestination] = useState(Boolean(initialDestinationUrl || text(x.voucher_code)))
   const [replaceDestination, setReplaceDestination] = useState(false)
   const [note, setNote] = useState("")
+  const [tagIds, setTagIds] = useState<string[]>([])
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState<"approve" | "publish" | "reject" | "resolve" | null>(null)
@@ -330,6 +332,7 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
           replace_destination: replaceDestination,
           note: note || null,
           publish: andPublish,
+          ...(tagIds.length > 0 ? { tag_ids: tagIds } : {}),
         }),
       })
       const offerId = approved.offer_id
@@ -602,6 +605,14 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
             </div>
           </div>
         ) : null}
+      </fieldset>
+
+      <fieldset className="flex flex-col gap-3 rounded-md border border-border p-4">
+        <legend className="px-1 text-sm font-medium text-foreground">Categories (optional)</legend>
+        <p className="text-pretty text-sm leading-relaxed text-muted-foreground">
+          Leave empty to let AI categorise the offer after approval. Choosing categories here locks them, so AI will not change them.
+        </p>
+        <CategoryPicker value={tagIds} onChange={setTagIds} disabled={busy !== null} />
       </fieldset>
 
       <div className="flex flex-col gap-2">

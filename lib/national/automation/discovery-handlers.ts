@@ -491,6 +491,8 @@ const approveBody = z
     replace_destination: z.boolean().default(false),
     note: optionalText(1000),
     publish: z.boolean().default(false),
+    /** Administrator categories. Omitted means AI classifies the offer automatically. */
+    tag_ids: z.array(z.string().min(1).max(64)).max(30).optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -643,6 +645,20 @@ export async function handleApproveCandidate(req: NextRequest, id: string, deps:
         published: row.result === "published",
       },
     })
+    if (body.tag_ids && row.offer_id) {
+      // Categories are saved after the offer exists; a failure here never undoes the approval.
+      const offerId = row.offer_id
+      try {
+        const { saveAdminClassification } = await import("../classification/handlers")
+        const saved = await saveAdminClassification(db, offerId, auth.adminId, body.tag_ids)
+        if (saved !== "saved") console.warn("[national-classification] approval_categories_not_saved", { offer_id: offerId, saved })
+      } catch (error) {
+        console.error("[national-classification] approval_categories_failed", {
+          offer_id: offerId,
+          message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
+        })
+      }
+    }
   }
   return approveResponse(row.result, row.offer_id, row.offer_created, readProblems(row.problems))
 }

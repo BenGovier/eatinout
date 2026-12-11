@@ -4,6 +4,7 @@ import supabaseAdmin from "@/lib/supabase/admin"
 import { runScheduledScan } from "@/lib/national/automation/discovery"
 import { SETTINGS_ID } from "@/lib/national/automation/settings"
 import { scheduleDeadlineRescans } from "@/lib/national/merchant-management"
+import { processClassificationQueue } from "@/lib/national/classification/queue"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -47,6 +48,21 @@ async function enforceOfferDeadlines(): Promise<DeadlineResult> {
   return result
 }
 
+/** Time reserved for classifying queued offers from stored data; it never scans websites. */
+const CLASSIFY_BUDGET_MS = 45_000
+const CLASSIFY_BATCH = 25
+
+async function classifyQueuedOffers(deadline: number) {
+  try {
+    return await processClassificationQueue(supabaseAdmin, { limit: CLASSIFY_BATCH, deadline })
+  } catch (error) {
+    console.error("[national-automation] classification_failed", {
+      message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
+    })
+    return { status: "failed" as const }
+  }
+}
+
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET?.trim()
   if (!secret) return NextResponse.json({ status: "not_configured" }, { status: 503 })
@@ -67,7 +83,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ status: "settings_unavailable" }, { status: 500 })
   }
   if (!settings?.scheduled_scanning_enabled) {
-    return NextResponse.json({ status: "scheduled_scanning_disabled", deadlines })
+    const classification = await classifyQueuedOffers(Date.now() + CLASSIFY_BUDGET_MS)
+    return NextResponse.json({ status: "scheduled_scanning_disabled", deadlines, classification })
   }
 
   // Offers expiring or reaching review within 48 hours get their source rescanned first, to look for a renewal.
@@ -76,10 +93,14 @@ export async function GET(request: Request) {
   const deadline = Date.now() + RUN_BUDGET_MS
   try {
     const result = await runScheduledScan(supabaseAdmin, { limit: SCHEDULED_SOURCE_LIMIT, deadline })
+    // Classification runs after scanning, in its own try, so a classification failure never affects the scan.
+    // deadline is 220s into the run; deadline + 60s keeps classification inside maxDuration (300s).
+    const classification = await classifyQueuedOffers(Math.min(Date.now() + CLASSIFY_BUDGET_MS, deadline + 60_000))
     if (result.status !== "completed" && result.status !== "lease_lost") {
-      return NextResponse.json({ status: result.status, runId: result.runId, deadlines, rescans })
+      return NextResponse.json({ status: result.status, runId: result.runId, deadlines, rescans, classification })
     }
     return NextResponse.json({
+      classification,
       status: result.status,
       runId: result.runId,
       sourcesScanned: result.sources.length,

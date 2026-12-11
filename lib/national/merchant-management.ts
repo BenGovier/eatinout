@@ -242,7 +242,7 @@ export type DashboardTask = {
   created_at: string
 }
 
-export type ReviewItemKind = "hidden" | "deadline_soon" | "renewal_review" | "scan_failed" | "setup"
+export type ReviewItemKind = "hidden" | "deadline_soon" | "renewal_review" | "scan_failed" | "classification_review" | "setup"
 
 export type ReviewItem = {
   key: string
@@ -360,6 +360,21 @@ export function buildReviewDashboard(input: DashboardInput, now: Date) {
   const offerTitle = new Map(input.offers.map((o) => [o.id, o.title?.trim() || "Untitled offer"]))
   for (const task of input.tasks) {
     const reason = typeof task.detail?.reason === "string" ? task.detail.reason : ""
+    if (task.kind === "classification_review") {
+      items.push({
+        key: `task:${task.id}`,
+        kind: "classification_review",
+        priority: 4,
+        brandId: task.brand_id,
+        brandName: nameOf(task.brand_id),
+        title: (task.offer_id && offerTitle.get(task.offer_id)) || "Offer categories",
+        detail: "Automatic categorisation failed after three retries. Choose this offer's categories in the editor.",
+        dueAt: task.created_at,
+        offerId: task.offer_id ?? undefined,
+        taskId: task.id,
+      })
+      continue
+    }
     items.push({
       key: `task:${task.id}`,
       kind: "renewal_review",
@@ -467,6 +482,7 @@ export function buildReviewDashboard(input: DashboardInput, now: Date) {
       deadlineSoon: items.filter((i) => i.kind === "deadline_soon").length,
       renewalReview: items.filter((i) => i.kind === "renewal_review").length,
       scanFailed: items.filter((i) => i.kind === "scan_failed").length,
+      classificationReview: items.filter((i) => i.kind === "classification_review").length,
       setup: items.filter((i) => i.kind === "setup").length,
       pendingApprovals: input.pendingCandidates.length,
     },
