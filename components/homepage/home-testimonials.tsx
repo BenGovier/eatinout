@@ -3,8 +3,8 @@ import { reviews } from "@/components/asignup/social-proof"
 /** Existing customer reviews, shown compactly. */
 export function HomeTestimonials() {
   return (
-    <section aria-labelledby="reviews-heading" className="border-t border-[var(--eo-line)] py-10 md:py-12">
-      <div className="mx-auto max-w-[1180px] px-4 md:px-6">
+    <section aria-labelledby="reviews-heading" className="py-10 md:py-12">
+      <div className="mx-auto max-w-[1248px] px-4 md:px-6">
         <h2 id="reviews-heading" className="text-balance text-2xl font-extrabold tracking-tight text-[var(--eo-ink)] md:text-center md:text-3xl">
           What members say
         </h2>

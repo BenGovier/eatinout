@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Pause, Play } from "lucide-react"
 
-const SPEED_PX_PER_SECOND = 28
+/** Each row completes one full loop of its segment in this time, whatever the tile size. */
+const LOOP_SECONDS = 40
 /** After a swipe or wheel gesture, wait this long before the rows drift again. */
 const RESUME_AFTER_MS = 2500
 
@@ -11,7 +12,7 @@ const RESUME_AFTER_MS = 2500
  * Drives the rows by scroll position rather than CSS transforms, so the same element can be swiped natively.
  * Each row holds its segment twice; wrapping by exactly one segment width makes the loop seamless in both directions.
  */
-export function LogoShowcaseMotion({ children }: { children: ReactNode }) {
+export function LogoShowcaseMotion({ children, label }: { children: ReactNode; label: string }) {
   const ref = useRef<HTMLDivElement>(null)
   const [paused, setPaused] = useState(false)
   const pausedRef = useRef(false)
@@ -66,7 +67,7 @@ export function LogoShowcaseMotion({ children }: { children: ReactNode }) {
       for (const row of rows) {
         if (!row.segment) continue
         if (moving) {
-          row.position += row.direction * SPEED_PX_PER_SECOND * dt
+          row.position += row.direction * (row.segment / LOOP_SECONDS) * dt
           wrap(row)
           row.el.scrollLeft = row.position
         } else {
@@ -139,7 +140,7 @@ export function LogoShowcaseMotion({ children }: { children: ReactNode }) {
   }, [])
 
   return (
-    <div ref={ref} className="eo-logos" data-paused={paused ? "true" : "false"}>
+    <div ref={ref} className="eo-logos" role="region" aria-label={label} data-paused={paused ? "true" : "false"}>
       {children}
       <button
         type="button"

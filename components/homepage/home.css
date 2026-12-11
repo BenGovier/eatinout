@@ -61,15 +61,19 @@
   transform: translateX(3px);
 }
 
+/* 1200px of content plus 24px gutters; the header, testimonials and footer use the same box. */
 .eo-home .eo-container {
-  max-width: 1180px;
+  max-width: 1248px;
   margin: 0 auto;
   padding: 0 24px;
 }
+.eo-home #home-footer .max-w-7xl {
+  max-width: 1248px;
+  padding-inline: 24px;
+}
 
-/* Hero */
+/* Hero: full width so the logo showcase can reach 90% of the viewport. */
 .eo-home .eo-hero {
-  max-width: 1200px;
   margin: 0 auto;
   padding: 42px 0 28px;
   overflow: hidden;
@@ -108,7 +112,7 @@
   min-width: 300px;
 }
 
-/* Logo showcase: the logo artwork is the tile, edge to edge, so there is no nested white box. */
+/* Logo showcase: white tiles with each logo contained in roughly 80% of the tile, proportions kept. */
 .eo-home .eo-logo-caption {
   margin: 0 16px 12px;
   color: var(--eo-red);
@@ -118,17 +122,18 @@
   text-transform: uppercase;
 }
 .eo-home .eo-logos {
-  --eo-tile: 110px;
-  --eo-logo-gap: 14px;
+  --eo-tile-w: 112px;
+  --eo-tile-h: 76px;
+  --eo-logo-gap: 16px;
   position: relative;
-  width: min(90vw, 1600px);
+  width: min(90vw, 1440px);
   margin: 0 auto 22px;
   padding: 0 0 26px;
 }
 .eo-home .eo-logo-row {
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 6px 0;
+  padding: 6px 0 12px;
   overscroll-behavior-x: contain;
   touch-action: pan-x pan-y;
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent);
@@ -146,11 +151,13 @@
   list-style: none;
 }
 .eo-home .eo-logo-tile {
+  position: relative;
+  display: grid;
   flex-shrink: 0;
-  width: var(--eo-tile);
-  height: var(--eo-tile);
-  overflow: hidden;
-  border-radius: 18px;
+  place-items: center;
+  width: var(--eo-tile-w);
+  height: var(--eo-tile-h);
+  border-radius: 14px;
   background: var(--eo-white);
   box-shadow: 0 0 0 1px rgba(20, 21, 27, 0.07), 0 6px 18px -10px rgba(20, 21, 27, 0.25);
   transition: transform 200ms var(--eo-ease);
@@ -160,11 +167,28 @@
 }
 .eo-home .eo-logo-tile img {
   display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+  width: 80%;
+  height: 80%;
+  object-fit: contain;
   user-select: none;
   -webkit-user-drag: none;
+}
+/* Planned brands: a small tag straddling the tile edge, so no one reads them as live offers. */
+.eo-home .eo-logo-soon {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--eo-ink);
+  color: var(--eo-white);
+  font-size: 9px;
+  font-weight: 750;
+  line-height: 1.3;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transform: translate(-50%, 50%);
 }
 .eo-home .eo-logo-toggle {
   position: absolute;
@@ -204,7 +228,9 @@
 
 /* Offer carousel */
 .eo-home .eo-offers {
-  padding: 40px 0 8px;
+  margin: 32px 0;
+  padding: 44px 0 36px;
+  background: var(--eo-white);
 }
 .eo-home .eo-offers-head {
   display: flex;
@@ -241,19 +267,21 @@
 .eo-home .eo-offers-nav button:active {
   transform: scale(0.94);
 }
+/* Contained in the 1200px column: exactly four full cards on desktop. Vertical padding keeps hover lift unclipped. */
 .eo-home .eo-offer-track {
+  --eo-offer-gap: 16px;
   display: flex;
-  gap: 14px;
-  margin: 0;
-  padding: 4px max(24px, calc((100vw - 1132px) / 2)) 18px;
+  gap: var(--eo-offer-gap);
+  margin: -6px -2px 0;
+  padding: 6px 2px 8px;
   overflow-x: auto;
   list-style: none;
   scroll-snap-type: x mandatory;
-  scroll-padding-inline: max(24px, calc((100vw - 1132px) / 2));
   overscroll-behavior-x: contain;
 }
 .eo-home .eo-offer {
-  flex: 0 0 300px;
+  flex: 0 0 calc((100% - 3 * var(--eo-offer-gap)) / 4);
+  min-width: 0;
   scroll-snap-align: start;
 }
 .eo-home .eo-offer-link {
@@ -289,15 +317,13 @@
   transform: scale(1.05);
 }
 .eo-home .eo-offer-logo {
-  position: absolute;
-  left: 12px;
-  bottom: 12px;
-  width: 48px;
-  height: 48px;
-  border-radius: 12px;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
   object-fit: cover;
   background: var(--eo-white);
-  box-shadow: 0 0 0 2px var(--eo-white), 0 4px 12px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 0 0 1px var(--eo-line);
 }
 .eo-home .eo-offer-body {
   display: flex;
@@ -305,17 +331,39 @@
   flex-direction: column;
   padding: 14px 16px 16px;
 }
+.eo-home .eo-offer-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: 0 0 10px;
+  color: var(--eo-ink);
+  font-size: 15px;
+  font-weight: 750;
+}
+.eo-home .eo-offer-brand span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Fixed-height text blocks keep every card the same height whatever the copy length. */
 .eo-home .eo-offer-deal {
+  display: -webkit-box;
+  min-height: calc(2 * 1.08em);
   margin: 0;
+  overflow: hidden;
   color: var(--eo-red);
-  font-size: 24px;
+  font-size: 26px;
   font-weight: 850;
   line-height: 1.08;
   letter-spacing: -0.035em;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .eo-home .eo-offer-title {
   display: -webkit-box;
-  margin: 6px 0 14px;
+  min-height: calc(2 * 1.45em);
+  margin: 6px 0 10px;
   overflow: hidden;
   color: var(--eo-ink);
   font-size: 14px;
@@ -323,24 +371,26 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-.eo-home .eo-offer-foot {
+.eo-home .eo-offer-terms {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin: auto 0 0;
-}
-.eo-home .eo-offer-brand {
-  overflow: hidden;
+  gap: 6px;
+  min-height: calc(2 * 1.4em);
+  margin: 0 0 14px;
   color: var(--eo-muted);
   font-size: 13px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.4;
+}
+.eo-home .eo-offer-terms span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .eo-home .eo-offer-cta {
   display: inline-flex;
   flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: auto;
   align-items: center;
   gap: 6px;
   padding: 8px 14px;
@@ -516,8 +566,18 @@
   font-size: 13px;
   line-height: 1.4;
 }
+/* Final registration: a clean white band with bold type, separated by background alone. */
+.eo-home .eo-join {
+  margin-top: 40px;
+  padding: 64px 0;
+  background: var(--eo-white);
+}
+.eo-home .eo-join h2 {
+  font-size: clamp(36px, 4.4vw, 56px);
+  line-height: 1.02;
+}
 .eo-home .eo-join .eo-btn {
-  margin-top: 18px;
+  margin-top: 24px;
 }
 .eo-home .eo-join small {
   color: var(--eo-muted);
@@ -597,27 +657,29 @@
     margin-bottom: 8px;
     font-size: 11px;
   }
-  /* About 3.5 tiles visible on a 390px phone, so the next logo always peeks in. */
+  /* 96px tiles with 10px gaps: about 3.5 tiles visible on a 390px phone, so the next logo always peeks in. */
   .eo-home .eo-logos {
-    --eo-tile: calc((100vw - 3 * 10px) / 3.6);
+    --eo-tile-w: 96px;
+    --eo-tile-h: 64px;
     --eo-logo-gap: 10px;
     width: 100%;
     margin-bottom: 14px;
     padding-bottom: 12px;
   }
   .eo-home .eo-logo-row {
-    padding: 4px 0;
+    padding: 4px 0 10px;
     -webkit-mask-image: none;
     mask-image: none;
   }
   .eo-home .eo-logo-tile {
-    border-radius: 15px;
+    border-radius: 12px;
   }
   .eo-home .eo-logo-toggle {
     right: 10px;
   }
   .eo-home .eo-offers {
-    padding-top: 30px;
+    margin: 24px 0;
+    padding: 30px 0 24px;
   }
   .eo-home .eo-offers h2 {
     font-size: 27px;
@@ -625,13 +687,15 @@
   .eo-home .eo-offers-nav {
     display: none;
   }
+  /* One full card with the next one peeking in; the track bleeds to the screen edge inside the section. */
   .eo-home .eo-offer-track {
-    gap: 12px;
+    --eo-offer-gap: 12px;
+    margin-inline: -16px;
     padding-inline: 16px;
     scroll-padding-inline: 16px;
   }
   .eo-home .eo-offer {
-    flex-basis: 78%;
+    flex-basis: 80%;
   }
   .eo-home .eo-offer-deal {
     font-size: 22px;
@@ -732,7 +796,11 @@
     font-size: 12px;
   }
   .eo-home .eo-join {
-    padding: 30px 8px;
+    margin-top: 28px;
+    padding: 40px 0;
+  }
+  .eo-home .eo-join h2 {
+    font-size: 32px;
   }
 }
 

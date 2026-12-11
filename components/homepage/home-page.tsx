@@ -7,6 +7,7 @@ import { Footer } from "@/components/asignup/footer"
 import { HomeHeader } from "@/components/homepage/home-header"
 import { HomeHero } from "@/components/homepage/home-hero"
 import type { ShowcaseBrand } from "@/components/homepage/logo-showcase"
+import { PREVIEW_BRAND_ROSTER, showsPreviewRoster } from "@/components/homepage/brand-roster"
 import { CategoryRoutes } from "@/components/homepage/category-routes"
 import { HowItWorks } from "@/components/homepage/how-it-works"
 import { LocalMembership } from "@/components/homepage/local-membership"
@@ -37,7 +38,9 @@ export function HomePage({
   featuredOffers: FeaturedOffer[]
   failed: boolean
 }) {
-  const { brands, brandNames } = toShowcase(merchants)
+  const { brands, brandNames } = showsPreviewRoster()
+    ? { brands: PREVIEW_BRAND_ROSTER, brandNames: PREVIEW_BRAND_ROSTER.map((b) => b.name) }
+    : toShowcase(merchants)
   return (
     <div className="eo-home min-h-screen font-sans">
       <HomeHeader />

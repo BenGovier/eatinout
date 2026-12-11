@@ -16,7 +16,7 @@ export function HomeHeader() {
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-[var(--eo-line)] bg-[var(--eo-white-95)] backdrop-blur supports-[backdrop-filter]:bg-[var(--eo-white-85)]">
-      <nav aria-label="Main" className="mx-auto flex h-[60px] max-w-[1180px] items-center justify-between gap-2 px-4 md:h-16 md:gap-6 md:px-6">
+      <nav aria-label="Main" className="mx-auto flex h-[60px] max-w-[1248px] items-center justify-between gap-2 px-4 md:h-16 md:gap-6 md:px-6">
         <Link href="/" className="flex min-h-11 shrink-0 items-center" aria-label="EatinOut home">
           <img src="/images/eatinoutlogo.webp" alt="EatinOut" width={148} height={38} className="h-auto w-[136px] md:w-[148px]" />
         </Link>

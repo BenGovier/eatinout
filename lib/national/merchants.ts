@@ -43,6 +43,8 @@ export type FeaturedOffer = {
   title: string
   deal_label: string
   image_url: string
+  /** Eligibility and day restrictions from the offer's published terms. */
+  restrictions: string | null
   brand: { name: string; slug: string; logo_url: string | null }
 }
 
@@ -204,16 +206,18 @@ export function buildFeaturedOffers(
       offers.filter((o) => o.brand_id === brand.id),
       now,
     )
-    const fallbackImage = brandImage(brand, "small")
+    // The merchant's neutral main image comes first: offer creatives can advertise a different deal from this card.
+    const neutralImage = brandImage(brand, "small")
     const queue: FeaturedOffer[] = []
     for (const offer of live) {
-      const image = publicImageUrl(rowsById.get(offer.id)?.offer_image_url) ?? fallbackImage
+      const image = neutralImage ?? publicImageUrl(rowsById.get(offer.id)?.offer_image_url)
       if (!image) continue
       queue.push({
         id: offer.id,
         title: offer.title,
         deal_label: offer.deal_label,
         image_url: image,
+        restrictions: offer.terms ? offer.terms.trim() : null,
         brand: { name: brand.name.trim(), slug: brand.slug, logo_url: publicImageUrl(brand.logo_url) },
       })
     }

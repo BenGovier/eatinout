@@ -1,14 +1,14 @@
 import { LogoShowcaseMotion } from "@/components/homepage/logo-showcase-motion"
 
-export type ShowcaseBrand = { id: string; name: string; logoUrl: string }
+export type ShowcaseBrand = { id: string; name: string; logoUrl: string; comingSoon?: boolean }
 
 /** Below this many brands the rows cannot overflow, so they render static instead of repeating logos. */
 const MIN_ANIMATED = 4
 /**
- * Each row's loop segment must be wider than the widest showcase (about 1600px at 110px tiles),
- * otherwise the seam shows. Rosters smaller than this repeat within the segment.
+ * Each row's loop segment must be wider than the widest showcase (1440px at 112px tiles plus gaps),
+ * otherwise the seam shows. Rows shorter than this repeat their own brands within the segment.
  */
-const MIN_SEGMENT_ITEMS = 14
+const MIN_SEGMENT_ITEMS = 12
 
 type Slot = { key: string; brand: ShowcaseBrand }
 
@@ -25,11 +25,11 @@ function rotate<T>(items: T[], by: number): T[] {
 }
 
 /**
- * Distinct brands per row once the roster is big enough for both rows to loop on their own;
- * otherwise both rows share the roster, offset by half so the same logo never stacks.
+ * Alternate brands go to each row, so the rows hold different brands and the same logo never stacks.
+ * Very small rosters share one list, offset by half.
  */
 function splitRows(brands: ShowcaseBrand[]): [ShowcaseBrand[], ShowcaseBrand[]] {
-  if (brands.length >= MIN_SEGMENT_ITEMS) {
+  if (brands.length >= 8) {
     return [brands.filter((_, i) => i % 2 === 0), brands.filter((_, i) => i % 2 === 1)]
   }
   return [brands, rotate(brands, Math.ceil(brands.length / 2))]
@@ -38,26 +38,26 @@ function splitRows(brands: ShowcaseBrand[]): [ShowcaseBrand[], ShowcaseBrand[]] 
 function LogoGroup({ slots, duplicate = false, labelled = false }: { slots: Slot[]; duplicate?: boolean; labelled?: boolean }) {
   const seen = new Set<string>()
   return (
-    <ul
-      className="eo-logo-group"
-      data-duplicate={duplicate ? "true" : undefined}
-      aria-hidden={duplicate || !labelled ? true : undefined}
-      aria-label={labelled && !duplicate ? "Restaurant brands with live offers on EatinOut" : undefined}
-    >
+    <ul className="eo-logo-group" data-duplicate={duplicate ? "true" : undefined} aria-hidden={duplicate || !labelled ? true : undefined}>
       {slots.map(({ key, brand }) => {
         const announce = labelled && !duplicate && !seen.has(brand.id)
         seen.add(brand.id)
         return (
-          <li key={key} className="eo-logo-tile">
+          <li key={key} className="eo-logo-tile" data-soon={brand.comingSoon ? "true" : undefined}>
             <img
               src={brand.logoUrl}
-              alt={announce ? brand.name : ""}
-              width={110}
-              height={110}
+              alt={announce ? (brand.comingSoon ? `${brand.name}, coming soon` : brand.name) : ""}
+              width={112}
+              height={76}
               loading="eager"
               decoding="async"
               draggable={false}
             />
+            {brand.comingSoon && (
+              <span className="eo-logo-soon" aria-hidden="true">
+                Coming soon
+              </span>
+            )}
           </li>
         )
       })}
@@ -65,10 +65,6 @@ function LogoGroup({ slots, duplicate = false, labelled = false }: { slots: Slot
   )
 }
 
-/**
- * Standalone brand identities, independent of any single offer. The roster is every approved brand
- * with a live offer, so new merchants appear automatically and nothing upcoming is implied.
- */
 export function LogoShowcase({ brands, brandNames }: { brands: ShowcaseBrand[]; brandNames: string[] }) {
   if (brands.length === 0) {
     if (brandNames.length === 0) return null
@@ -85,19 +81,22 @@ export function LogoShowcase({ brands, brandNames }: { brands: ShowcaseBrand[]; 
     )
   }
 
-  const [top, bottom] = splitRows(brands).map(fillSegment)
+  const [topBrands, bottomBrands] = splitRows(brands)
+  const distinctRows = brands.length >= 8
+  const top = fillSegment(topBrands)
+  const bottom = fillSegment(bottomBrands)
 
   return (
-    <LogoShowcaseMotion>
+    <LogoShowcaseMotion label="Restaurant brands on EatinOut">
       <div className="eo-logo-row eo-scroller" data-direction="forward">
         <div className="eo-logo-track">
           <LogoGroup slots={top} labelled />
           <LogoGroup slots={top} duplicate />
         </div>
       </div>
-      <div className="eo-logo-row eo-scroller" data-direction="reverse" aria-hidden="true">
+      <div className="eo-logo-row eo-scroller" data-direction="reverse" aria-hidden={distinctRows ? undefined : true}>
         <div className="eo-logo-track">
-          <LogoGroup slots={bottom} />
+          <LogoGroup slots={bottom} labelled={distinctRows} />
           <LogoGroup slots={bottom} duplicate />
         </div>
       </div>
