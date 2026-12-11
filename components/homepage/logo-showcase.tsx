@@ -1,6 +1,7 @@
 import { LogoShowcaseMotion } from "@/components/homepage/logo-showcase-motion"
 
-export type ShowcaseBrand = { id: string; name: string; logoUrl: string; comingSoon?: boolean }
+/** `tileColor` is for full-bleed square logos: the tile takes the artwork's background so it fills edge to edge. */
+export type ShowcaseBrand = { id: string; name: string; logoUrl: string; comingSoon?: boolean; tileColor?: string }
 
 /** Below this many brands the rows cannot overflow, so they render static instead of repeating logos. */
 const MIN_ANIMATED = 4
@@ -43,21 +44,21 @@ function LogoGroup({ slots, duplicate = false, labelled = false }: { slots: Slot
         const announce = labelled && !duplicate && !seen.has(brand.id)
         seen.add(brand.id)
         return (
-          <li key={key} className="eo-logo-tile" data-soon={brand.comingSoon ? "true" : undefined}>
+          <li
+            key={key}
+            className="eo-logo-tile"
+            data-fill={brand.tileColor ? "true" : undefined}
+            style={brand.tileColor ? ({ "--eo-tile-bg": brand.tileColor } as React.CSSProperties) : undefined}
+          >
             <img
               src={brand.logoUrl}
-              alt={announce ? (brand.comingSoon ? `${brand.name}, coming soon` : brand.name) : ""}
+              alt={announce ? brand.name : ""}
               width={112}
               height={76}
               loading="eager"
               decoding="async"
               draggable={false}
             />
-            {brand.comingSoon && (
-              <span className="eo-logo-soon" aria-hidden="true">
-                Coming soon
-              </span>
-            )}
           </li>
         )
       })}

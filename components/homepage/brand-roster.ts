@@ -9,7 +9,7 @@ export const PREVIEW_BRAND_ROSTER: ShowcaseBrand[] = [
   { id: "harvester", name: "Harvester", logoUrl: "/images/brands/harvester.webp" },
   { id: "mcdonalds", name: "McDonald's", logoUrl: "/images/brands/mcdonalds.svg", comingSoon: true },
   { id: "kfc", name: "KFC", logoUrl: "/images/brands/kfc.svg", comingSoon: true },
-  { id: "hungry-horse", name: "Hungry Horse", logoUrl: "/images/brands/hungry-horse.webp" },
+  { id: "hungry-horse", name: "Hungry Horse", logoUrl: "/images/brands/hungry-horse.webp", tileColor: "#a91b17" },
   { id: "nandos", name: "Nando's", logoUrl: "/images/brands/nandos.svg", comingSoon: true },
   { id: "burger-king", name: "Burger King", logoUrl: "/images/brands/burger-king.svg", comingSoon: true },
   { id: "pizzaexpress", name: "PizzaExpress", logoUrl: "/images/brands/pizzaexpress.webp" },
