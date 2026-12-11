@@ -9,9 +9,9 @@ import { HomePage } from "@/components/homepage/home-page"
 const JWT_SECRET = process.env.JWT_SECRET as string
 
 export const metadata: Metadata = {
-  title: "EatinOut | Eat out more. Spend less.",
+  title: "EatinOut | Restaurant offers and discounts",
   description:
-    "Free offers from your favourite national restaurant brands, plus even more savings at local restaurants with EatinOut membership.",
+    "Restaurant offers and discounts. Big chains. Local independents. All in one place. Free big chain offers, membership optional.",
 }
 
 const ROLE_DESTINATIONS: Record<string, string> = {

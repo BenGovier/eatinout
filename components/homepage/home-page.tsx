@@ -1,63 +1,49 @@
 import "./home.css"
 import "@/app/asignup/asignup-styles.css"
 import type { PublicMerchantSummary } from "@/lib/national/merchants"
-import { merchantHref } from "@/components/national/big-brand-merchant-card"
 import { Footer } from "@/components/asignup/footer"
 import { HomeHeader } from "@/components/homepage/home-header"
 import { HomeHero } from "@/components/homepage/home-hero"
-import { BrandStrip } from "@/components/homepage/brand-strip"
-import { NationalMerchants } from "@/components/homepage/national-merchants"
-import { FeaturedSavings, type FeaturedSlide } from "@/components/homepage/featured-savings"
-import { LocalMembership } from "@/components/homepage/local-membership"
+import type { ShowcaseBrand } from "@/components/homepage/logo-showcase"
+import { CategoryRoutes } from "@/components/homepage/category-routes"
 import { HowItWorks } from "@/components/homepage/how-it-works"
-import { HomeTestimonials } from "@/components/homepage/home-testimonials"
+import { LocalMembership } from "@/components/homepage/local-membership"
 import { FinalCta } from "@/components/homepage/final-cta"
+import { HomeTestimonials } from "@/components/homepage/home-testimonials"
 import { HomeFaq } from "@/components/homepage/home-faq"
-import { StickyCta } from "@/components/homepage/sticky-cta"
 import { HomeTracking } from "@/components/homepage/home-tracking"
 
-const FEATURED_LIMIT = 5
-
-/** Live offers with approved merchant imagery only; nothing is invented when data is missing. */
-function toFeaturedSlides(merchants: PublicMerchantSummary[]): FeaturedSlide[] {
-  const slides: FeaturedSlide[] = []
+/** Every active brand with a live offer, deduplicated by brand ID, independent of featured offers. */
+function toShowcase(merchants: PublicMerchantSummary[]) {
+  const seen = new Set<string>()
+  const brands: ShowcaseBrand[] = []
+  const brandNames: string[] = []
   for (const m of merchants) {
-    const offer = m.headline_offers[0]
-    if (!m.main_image_url || !offer) continue
-    const headline = offer.deal_label?.trim() || offer.title
-    slides.push({
-      merchantName: m.name,
-      merchantSlug: m.slug,
-      logoUrl: m.logo_url,
-      imageUrl: m.main_image_url,
-      href: merchantHref(m.slug, offer.id),
-      headline,
-      detail: offer.title !== headline ? offer.title : null,
-    })
-    if (slides.length === FEATURED_LIMIT) break
+    if (seen.has(m.id) || m.live_offer_count < 1) continue
+    seen.add(m.id)
+    brandNames.push(m.name)
+    if (m.logo_url) brands.push({ id: m.id, name: m.name, logoUrl: m.logo_url })
   }
-  return slides
+  return { brands, brandNames }
 }
 
-export function HomePage({ merchants, failed }: { merchants: PublicMerchantSummary[]; failed: boolean }) {
+export function HomePage({ merchants }: { merchants: PublicMerchantSummary[]; failed: boolean }) {
+  const { brands, brandNames } = toShowcase(merchants)
   return (
     <div className="eo-home min-h-screen font-sans">
       <HomeHeader />
       <main>
-        <HomeHero />
-        <BrandStrip merchants={merchants} />
-        <NationalMerchants merchants={merchants} failed={failed} />
-        <FeaturedSavings slides={toFeaturedSlides(merchants)} />
-        <LocalMembership />
+        <HomeHero brands={brands} brandNames={brandNames} />
+        <CategoryRoutes />
         <HowItWorks />
-        <HomeTestimonials />
+        <LocalMembership />
         <FinalCta />
+        <HomeTestimonials />
         <HomeFaq />
       </main>
-      <div id="home-footer" className="asignup-container">
+      <div id="home-footer" className="asignup-container bg-[var(--eo-white)]">
         <Footer />
       </div>
-      <StickyCta />
       <HomeTracking />
     </div>
   )

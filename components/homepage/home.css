@@ -1,193 +1,578 @@
-/* Homepage-scoped design tokens and motion. Nothing here leaks outside .eo-home. */
+/* Homepage-scoped design tokens, layout and motion. Nothing here leaks outside .eo-home. */
 .eo-home {
-  --eo-red: #df002b;
-  --eo-red-hover: #bf0024;
-  --eo-ink: #191714;
-  --eo-muted: #57534f;
-  --eo-cream: #fbf6f0;
-  --eo-pink: #fce9ec;
+  --eo-red: #d90028;
+  --eo-red-hover: #bc0023;
+  --eo-ink: #14151b;
+  --eo-muted: #555555;
+  --eo-cream: #faf9f6;
+  --eo-pink: #fce9eb;
   --eo-white: #ffffff;
-  --eo-line: #e8e0d9;
-  /* Tailwind v3 cannot apply /opacity modifiers to var() colours, so translucent shades are tokens. */
+  --eo-line: #ebe8e2;
   --eo-white-95: rgba(255, 255, 255, 0.95);
-  --eo-white-90: rgba(255, 255, 255, 0.9);
   --eo-white-85: rgba(255, 255, 255, 0.85);
-  --eo-white-80: rgba(255, 255, 255, 0.8);
-  --eo-white-10: rgba(255, 255, 255, 0.1);
-  --eo-ink-85: rgba(25, 23, 20, 0.85);
-  --eo-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  background-color: var(--eo-white);
+  --eo-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  background-color: var(--eo-cream);
   color: var(--eo-ink);
 }
 
-.eo-home .eo-hero-overlay {
-  background: linear-gradient(0deg, rgba(0, 0, 0, 0.94) 0%, rgba(0, 0, 0, 0.72) 34%, transparent 76%);
-}
-@media (min-width: 768px) {
-  .eo-home .eo-hero-overlay {
-    background: linear-gradient(90deg, rgba(0, 0, 0, 0.84) 0%, rgba(0, 0, 0, 0.45) 43%, transparent 78%);
-  }
-}
-
-/* Buttons: press feedback and arrow nudge */
+/* Buttons */
 .eo-home .eo-btn {
-  transition: background-color 180ms var(--eo-ease), border-color 180ms var(--eo-ease), color 180ms var(--eo-ease),
-    transform 150ms var(--eo-ease);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 52px;
+  padding: 0 27px;
+  border-radius: 999px;
+  background: var(--eo-red);
+  color: var(--eo-white);
+  font-size: 16px;
+  font-weight: 750;
+  transition: background-color 160ms var(--eo-ease), transform 160ms var(--eo-ease);
+}
+.eo-home .eo-btn:hover {
+  background: var(--eo-red-hover);
 }
 .eo-home .eo-btn:active {
-  transform: scale(0.97);
+  transform: scale(0.98);
+}
+.eo-home .eo-btn-light {
+  background: var(--eo-white);
+  color: var(--eo-red);
+}
+.eo-home .eo-btn-light:hover {
+  background: #fff3f4;
+}
+.eo-home .eo-btn-sm {
+  min-height: 42px;
+  padding: 0 20px;
+  font-size: 14px;
+}
+.eo-home a:focus-visible,
+.eo-home button:focus-visible {
+  outline: 3px solid var(--eo-ink);
+  outline-offset: 4px;
 }
 .eo-home .eo-arrow {
-  transition: transform 220ms var(--eo-ease);
+  transition: transform 160ms var(--eo-ease);
 }
 .eo-home .eo-btn:hover .eo-arrow,
-.eo-home .eo-btn:focus-visible .eo-arrow,
-.eo-home a:hover > .eo-arrow {
+.eo-home a:hover .eo-chip .eo-arrow {
   transform: translateX(3px);
 }
 
-/* Signature underline beneath "Spend less." */
-.eo-home .eo-underline {
-  position: relative;
-  display: inline-block;
-}
-.eo-home .eo-underline::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 8%;
-  bottom: -0.08em;
-  height: 0.12em;
-  border-radius: 999px;
-  background: var(--eo-red);
-  transform-origin: left center;
+.eo-home .eo-container {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 24px;
 }
 
-/* Hero entrance: completes in ~1s, never blocks interaction */
-@media (prefers-reduced-motion: no-preference) {
-  .eo-home .eo-hero-img {
-    animation: eo-settle 1000ms var(--eo-ease) both;
-  }
-  .eo-home .eo-line > span {
-    display: inline-block;
-    animation: eo-line-up 560ms var(--eo-ease) both;
-  }
-  .eo-home .eo-line:nth-child(2) > span {
-    animation-delay: 110ms;
-  }
-  .eo-home .eo-underline::after {
-    animation: eo-draw 420ms var(--eo-ease) 520ms both;
-  }
-  .eo-home .eo-fade {
-    animation: eo-fade-up 480ms var(--eo-ease) both;
-    animation-delay: var(--eo-delay, 280ms);
-  }
-}
-
-@keyframes eo-settle {
-  from { transform: scale(1.06); }
-  to { transform: scale(1); }
-}
-@keyframes eo-line-up {
-  from { transform: translateY(105%); }
-  to { transform: translateY(0); }
-}
-@keyframes eo-draw {
-  from { transform: scaleX(0); }
-  to { transform: scaleX(1); }
-}
-@keyframes eo-fade-up {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-/* Section reveals: scroll-driven where supported, otherwise content is simply shown. No JS. */
-@supports (animation-timeline: view()) {
-  @media (prefers-reduced-motion: no-preference) {
-    .eo-home .eo-reveal {
-      animation: eo-fade-up linear both;
-      animation-timeline: view();
-      animation-range: entry 0% entry 30%;
-    }
-    .eo-home .eo-reveal-2 { animation-range: entry 8% entry 38%; }
-    .eo-home .eo-reveal-3 { animation-range: entry 16% entry 46%; }
-  }
-}
-
-/* Brand marquee (desktop) */
-.eo-home .eo-marquee {
+/* Hero */
+.eo-home .eo-hero {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 42px 0 28px;
   overflow: hidden;
+  text-align: center;
+}
+.eo-home .eo-hero h1 {
+  margin: 0;
+  font-size: clamp(38px, 5vw, 70px);
+  font-weight: 850;
+  line-height: 1.01;
+  letter-spacing: -0.055em;
+}
+.eo-home .eo-hero h1 span {
+  color: var(--eo-red);
+}
+.eo-home .eo-intro {
+  margin: 16px 16px 20px;
+  font-size: 19px;
+  line-height: 1.45;
+}
+.eo-home .eo-mobile-break {
+  display: none;
+}
+.eo-home .eo-reassurance {
+  margin: 12px 10px 0;
+  color: #494949;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.eo-home .eo-reassurance span {
+  padding-right: 5px;
+  color: var(--eo-red);
+  font-weight: 900;
+}
+.eo-home .eo-hero-cta {
+  min-width: 300px;
+}
+
+/* Logo showcase */
+.eo-home .eo-logos {
+  --eo-tile-w: 138px;
+  --eo-tile-h: 72px;
+  --eo-logo-h: 62px;
+  --eo-logo-gap: 12px;
+  position: relative;
+  width: min(850px, 100%);
+  margin: 0 auto 18px;
+  padding: 0 0 22px;
+  overflow: hidden;
+}
+.eo-home .eo-logo-row {
+  overflow: hidden;
+  padding: 5px 0;
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
   mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
 }
-.eo-home .eo-marquee-track {
+.eo-home .eo-logo-track {
   display: flex;
   width: max-content;
-  animation: eo-marquee var(--eo-marquee-duration, 40s) linear infinite;
+  animation: eo-logo-slide var(--eo-logo-duration, 28s) linear infinite;
+  will-change: transform;
 }
-.eo-home .eo-marquee:hover .eo-marquee-track,
-.eo-home .eo-marquee[data-offscreen="true"] .eo-marquee-track {
+.eo-home .eo-logo-row-reverse .eo-logo-track {
+  animation-direction: reverse;
+}
+.eo-home .eo-logo-group {
+  display: flex;
+  gap: var(--eo-logo-gap);
+  margin: 0;
+  padding: 0 var(--eo-logo-gap) 0 0;
+  list-style: none;
+}
+.eo-home .eo-logo-tile {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--eo-tile-w);
+  height: var(--eo-tile-h);
+  padding: 0 8px;
+  border: 1px solid #eeeae5;
+  border-radius: 13px;
+  background: var(--eo-white);
+}
+.eo-home .eo-logo-tile img {
+  width: auto;
+  max-width: 100%;
+  height: var(--eo-logo-h);
+  object-fit: contain;
+}
+.eo-home .eo-logo-toggle {
+  position: absolute;
+  right: 16px;
+  bottom: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--eo-white);
+  color: #454545;
+  box-shadow: 0 2px 9px rgba(0, 0, 0, 0.07);
+}
+.eo-home .eo-logos:hover .eo-logo-track,
+.eo-home .eo-logos:focus-within .eo-logo-track,
+.eo-home .eo-logos[data-offscreen="true"] .eo-logo-track {
   animation-play-state: paused;
 }
-/* Keyboard users: stop and reset so the focused logo can be scrolled into view. */
-.eo-home .eo-marquee:focus-within .eo-marquee-track {
+/* Paused by the user: stop motion entirely and hand the rows to native horizontal swipe. */
+.eo-home .eo-logos[data-paused="true"] .eo-logo-row {
+  overflow-x: auto;
+  -webkit-mask-image: none;
+  mask-image: none;
+  scrollbar-width: thin;
+}
+.eo-home .eo-logos[data-paused="true"] .eo-logo-track {
   animation: none;
+  transform: none;
+  will-change: auto;
 }
-@media (prefers-reduced-motion: reduce) {
-  .eo-home .eo-marquee {
-    overflow-x: auto;
-  }
-  .eo-home .eo-marquee-track {
-    animation: none;
-  }
-  .eo-home .eo-marquee-copy {
-    display: none;
-  }
+.eo-home .eo-logos[data-paused="true"] .eo-logo-duplicate {
+  display: none;
 }
-@keyframes eo-marquee {
-  from { transform: translateX(0); }
-  to { transform: translateX(-50%); }
+/* Roster too small to overflow: one centred static row, no repetition and no controls. */
+.eo-home .eo-logos[data-static="true"] {
+  padding-bottom: 0;
+}
+.eo-home .eo-logos[data-static="true"] .eo-logo-row {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.eo-home .eo-logos[data-static="true"] .eo-logo-track {
+  width: auto;
+  justify-content: center;
+  animation: none;
+  transform: none;
+}
+.eo-home .eo-logos[data-static="true"] .eo-logo-group {
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: 0 16px;
+}
+.eo-home .eo-logos[data-static="true"] .eo-logo-duplicate,
+.eo-home .eo-logos[data-static="true"] .eo-logo-row-reverse,
+.eo-home .eo-logos[data-static="true"] .eo-logo-toggle {
+  display: none;
+}
+.eo-home .eo-logo-fallback {
+  margin: 0 16px 20px;
+  color: var(--eo-muted);
+  font-size: 15px;
+  line-height: 1.45;
+}
+@keyframes eo-logo-slide {
+  to {
+    transform: translateX(-50%);
+  }
 }
 
-/* Merchant cards: restrained lift and photo zoom on hover-capable devices only */
-.eo-home .eo-card {
-  transition: transform 260ms var(--eo-ease), box-shadow 260ms var(--eo-ease);
+/* Category routes */
+.eo-home .eo-categories {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
 }
-.eo-home .eo-card .merchant-card-media img {
+.eo-home .eo-category {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  min-height: 195px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: #26190f;
+  color: var(--eo-white);
+}
+.eo-home .eo-category picture img,
+.eo-home .eo-membership picture img {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: right center;
+}
+.eo-home .eo-category picture img {
   transition: transform 350ms var(--eo-ease);
 }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .eo-home .eo-card:hover {
-    transform: translateY(-4px);
-    box-shadow: 0 14px 30px -16px rgba(25, 23, 20, 0.35);
-  }
-  .eo-home .eo-card:hover .merchant-card-media img {
-    transform: scale(1.04);
-  }
+.eo-home .eo-category:hover picture img {
+  transform: scale(1.025);
+}
+.eo-home .eo-category::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0.18) 72%);
+}
+.eo-home .eo-category-copy {
+  position: relative;
+  padding: 24px;
+}
+.eo-home .eo-category h2 {
+  margin: 0 0 16px;
+  font-size: clamp(24px, 3.2vw, 38px);
+  font-weight: 850;
+  line-height: 1.02;
+  letter-spacing: -0.045em;
+}
+.eo-home .eo-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  background: var(--eo-white);
+  color: var(--eo-red);
+  font-size: 14px;
+  font-weight: 750;
 }
 
-/* Sticky mobile CTA */
-.eo-home .eo-sticky {
-  transition: transform 260ms var(--eo-ease), opacity 200ms var(--eo-ease);
+/* How it works */
+.eo-home .eo-how,
+.eo-home .eo-join {
+  padding: 40px 12px;
+  text-align: center;
 }
-.eo-home .eo-sticky[data-visible="false"] {
-  transform: translateY(110%);
-  opacity: 0;
-  pointer-events: none;
+.eo-home .eo-how h2,
+.eo-home .eo-join h2 {
+  margin: 0;
+  font-size: 36px;
+  font-weight: 850;
+  line-height: 1.06;
+  letter-spacing: -0.045em;
+}
+.eo-home .eo-strap {
+  margin: 7px 0 25px;
+  color: var(--eo-muted);
+  font-size: 17px;
+}
+.eo-home .eo-steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.eo-home .eo-step-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
+  background: var(--eo-pink);
+  color: var(--eo-red);
+}
+.eo-home .eo-step-icon svg {
+  width: 30px;
+  height: 30px;
+}
+.eo-home .eo-step h3 {
+  margin: 10px 0 5px;
+  font-size: 18px;
+  font-weight: 750;
+  letter-spacing: -0.025em;
+}
+.eo-home .eo-step p {
+  margin: 0;
+  color: #525252;
+  font-size: 14px;
+  line-height: 1.4;
 }
 
+/* Membership */
+.eo-home .eo-membership {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  min-height: 270px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--eo-red);
+  color: var(--eo-white);
+}
+.eo-home .eo-membership::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, #d90028 0%, #d90028 42%, rgba(217, 0, 40, 0.6) 58%, transparent 80%);
+}
+.eo-home .eo-membership-copy {
+  max-width: 58%;
+  padding: 28px;
+}
+.eo-home .eo-eyebrow {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.eo-home .eo-membership h2 {
+  margin: 10px 0;
+  font-size: 44px;
+  font-weight: 850;
+  line-height: 1;
+  letter-spacing: -0.05em;
+}
+.eo-home .eo-membership p.eo-membership-body {
+  margin: 8px 0 16px;
+}
+.eo-home .eo-membership small,
+.eo-home .eo-join small {
+  display: block;
+  margin-top: 12px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.eo-home .eo-join .eo-btn {
+  margin-top: 18px;
+}
+.eo-home .eo-join small {
+  color: var(--eo-muted);
+}
+
+/* Native horizontal scrolling without visible scrollbars */
 .eo-home .eo-scroller {
   scrollbar-width: none;
-  overscroll-behavior-x: contain;
 }
 .eo-home .eo-scroller::-webkit-scrollbar {
   display: none;
 }
 
+/* Optional single section reveal; content is visible by default and never blocked. */
+@supports (animation-timeline: view()) {
+  .eo-home .eo-reveal {
+    animation: eo-reveal 220ms var(--eo-ease) both;
+    animation-timeline: view();
+    animation-range: entry 0% entry 30%;
+  }
+}
+@keyframes eo-reveal {
+  from {
+    opacity: 0.4;
+    transform: translateY(8px);
+  }
+}
+
+@media (max-width: 767px) {
+  .eo-home .eo-btn-sm-desktop {
+    display: none;
+  }
+  .eo-home .eo-hero {
+    padding: 25px 0 24px;
+  }
+  .eo-home .eo-hero h1 {
+    font-size: 36px;
+    line-height: 1.05;
+  }
+  .eo-home .eo-intro {
+    margin: 11px 16px 14px;
+    font-size: 15px;
+    line-height: 1.35;
+  }
+  .eo-home .eo-mobile-break {
+    display: initial;
+  }
+  .eo-home .eo-logos {
+    --eo-tile-w: 106px;
+    --eo-tile-h: 62px;
+    --eo-logo-h: 52px;
+    --eo-logo-gap: 9px;
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+  }
+  .eo-home .eo-logo-row {
+    padding: 4px 0;
+  }
+  .eo-home .eo-logo-tile {
+    border-radius: 12px;
+  }
+  .eo-home .eo-logo-toggle {
+    right: 6px;
+  }
+  .eo-home .eo-hero-cta {
+    width: calc(100% - 48px);
+    min-width: 0;
+    max-width: 420px;
+  }
+  .eo-home .eo-reassurance {
+    margin-top: 9px;
+    font-size: 12px;
+  }
+  .eo-home .eo-container {
+    padding: 0 16px;
+  }
+  .eo-home .eo-categories {
+    gap: 10px;
+  }
+  .eo-home .eo-category {
+    align-items: flex-end;
+    min-height: 164px;
+  }
+  .eo-home .eo-category::after {
+    background: linear-gradient(0deg, rgba(20, 12, 7, 0.91), rgba(0, 0, 0, 0.04) 100%);
+  }
+  .eo-home .eo-category picture img {
+    object-position: center;
+  }
+  .eo-home .eo-category-copy {
+    width: 100%;
+    padding: 11px;
+  }
+  .eo-home .eo-category h2 {
+    margin-bottom: 8px;
+    font-size: 22px;
+  }
+  .eo-home .eo-chip {
+    gap: 5px;
+    padding: 8px 9px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .eo-home .eo-how {
+    padding: 29px 0;
+  }
+  .eo-home .eo-how h2,
+  .eo-home .eo-join h2 {
+    font-size: 27px;
+  }
+  .eo-home .eo-strap {
+    margin: 5px 0 19px;
+    font-size: 14px;
+  }
+  .eo-home .eo-steps {
+    gap: 8px;
+  }
+  .eo-home .eo-step-icon {
+    width: 45px;
+    height: 45px;
+  }
+  .eo-home .eo-step-icon svg {
+    width: 26px;
+    height: 26px;
+  }
+  .eo-home .eo-step h3 {
+    margin: 8px 0 4px;
+    font-size: 13px;
+    line-height: 1.2;
+  }
+  .eo-home .eo-step p {
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .eo-home .eo-membership {
+    align-items: flex-end;
+    min-height: 280px;
+  }
+  .eo-home .eo-membership::after {
+    background: linear-gradient(90deg, #ae0021 0%, rgba(217, 0, 40, 0.91) 40%, rgba(217, 0, 40, 0.33) 78%, transparent);
+  }
+  .eo-home .eo-membership-copy {
+    max-width: 85%;
+    padding: 20px;
+  }
+  .eo-home .eo-membership h2 {
+    font-size: 34px;
+  }
+  .eo-home .eo-membership p.eo-membership-body {
+    font-size: 14px;
+  }
+  .eo-home .eo-membership .eo-btn {
+    min-height: 46px;
+    padding: 0 18px;
+    font-size: 13px;
+  }
+  .eo-home .eo-membership small {
+    font-size: 12px;
+  }
+  .eo-home .eo-join {
+    padding: 30px 8px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .eo-home *,
+  .eo-home *::before,
   .eo-home *::after {
-    transition-duration: 1ms !important;
-    scroll-behavior: auto !important;
+    animation: none !important;
+    transition: none !important;
+  }
+  .eo-home .eo-logo-row {
+    overflow-x: auto;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .eo-home .eo-logo-duplicate,
+  .eo-home .eo-logo-toggle {
+    display: none;
   }
 }

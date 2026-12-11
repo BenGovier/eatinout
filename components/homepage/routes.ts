@@ -2,7 +2,7 @@
 export const HOME_ROUTES = {
   national: "/restaurants#big-brands",
   local: "/restaurants",
-  map: "/map",
+  howItWorks: "/#how-it-works",
   signIn: "/sign-in",
   freeSignup: "/join?plan=free",
   memberTrial: "/join?plan=premium",
