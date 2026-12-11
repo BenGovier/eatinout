@@ -9,6 +9,7 @@ import {
   dealTypesFromText,
   mergeClassification,
   parseClassification,
+  priceBandsFromText,
 } from "@/lib/national/classification/classifier"
 import { TAXONOMY } from "@/lib/national/classification/taxonomy"
 
@@ -82,9 +83,34 @@ describe("deal type rules", () => {
   it("lets rules override the AI deal type but keeps AI food and occasion inference", () => {
     const input = classificationInput({ title: "50% off pizzas", deal_label: "" }, { name: "Pizza Place" })
     const merged = mergeClassification({ food: ["pizza", "italian"], deal: ["free-item"], occasion: ["family"] }, input)
-    expect(merged).toEqual({ food: ["pizza", "italian"], deal: ["percentage-off"], occasion: ["family"] })
+    expect(merged).toEqual({ food: ["pizza", "italian"], deal: ["percentage-off"], occasion: ["family"], price: [] })
     const vague = classificationInput({ title: "Exclusive member treat" }, { name: "Pizza Place" })
     expect(mergeClassification({ food: ["pizza"], deal: ["free-item"], occasion: [] }, vague).deal).toEqual(["free-item"])
+  })
+})
+
+describe("price bands", () => {
+  const bands = (title: string, extra: { description?: string; terms?: string } = {}) =>
+    priceBandsFromText(classificationInput({ title, deal_label: "", ...extra }, { name: "Place" }))
+
+  it("assigns bands only from prices stated in the offer", () => {
+    expect(bands("Burger and fries for £8.95")).toEqual(["price-10-or-less", "price-20-or-less"])
+    expect(bands("Two courses for £15")).toEqual(["price-20-or-less"])
+    expect(bands("Steak night £24.50")).toEqual([])
+    expect(bands("50% off all mains")).toEqual([])
+    expect(bands("Delicious burgers")).toEqual([])
+  })
+
+  it("divides multi-person deals per person", () => {
+    expect(bands("2 for £18 on pizzas")).toEqual(["price-10-or-less", "price-20-or-less"])
+    expect(bands("Dinner for two for £35")).toEqual(["price-20-or-less"])
+  })
+
+  it("accounts for minimum spend and unpriced required purchases", () => {
+    expect(bands("Pizza for £5", { terms: "Minimum spend £25 per person" })).toEqual([])
+    expect(bands("£5 off when you spend £25")).toEqual(["price-20-or-less"])
+    expect(bands("£5 off when you spend £30")).toEqual([])
+    expect(bands("Kids meal £1 with every adult main")).toEqual([])
   })
 })
 
@@ -219,9 +245,40 @@ describe("classification migration", () => {
     expect((await one<{ n: number }>(`select national_enqueue_classification_backfill('v2', 100) as n`))?.n).toBe(0)
 
     await claim()
-    await pg.query(`select national_complete_offer_classification('o-old', 'worker-0001', '{}', $1, 'v1')`, ["d".repeat(64)])
+    await pg.query(`select national_complete_offer_classification('o-old', 'worker-0001', $1, $2, 'v1')`, [
+      [await tagId("pizza")],
+      "d".repeat(64),
+    ])
     expect((await one<{ n: number }>(`select national_enqueue_classification_backfill('v2', 100) as n`))?.n).toBe(1)
     expect((await queueRow("o-old"))?.status).toBe("pending")
+  })
+
+  it("never completes a classification with zero valid tags", async () => {
+    await pg.query(`select national_reconcile_classification_queue(500)`)
+    await claim()
+    const complete = async (tags: string[]) =>
+      (await one<{ r: string }>(`select national_complete_offer_classification('o-old', 'worker-0001', $1, $2, 'v1') as r`, [
+        tags,
+        "e".repeat(64),
+      ]))?.r
+    expect(await complete([])).toBe("no_valid_tags")
+    expect(await complete(["00000000-0000-0000-0000-000000000000"])).toBe("no_valid_tags")
+    expect((await queueRow("o-old"))?.status).toBe("pending")
+    const tags = await one<{ n: number }>(`select count(*)::int as n from national_offer_tags where offer_id = 'o-old'`)
+    expect(tags?.n).toBe(0)
+  })
+
+  it("reconciles offers missing from the queue, idempotently and never archived ones", async () => {
+    // o-old predates the migration's trigger, so it is the first missing row reconcile finds.
+    expect((await one<{ n: number }>(`select national_reconcile_classification_queue(500) as n`))?.n).toBe(1)
+    expect((await queueRow("o-old"))?.status).toBe("pending")
+    await pg.query(`insert into national_offers (id, brand_id, title) values ('o-miss', 'b1', 'Missed')`)
+    await pg.query(`insert into national_offers (id, brand_id, title, publication_status) values ('o-arch2', 'b1', 'Old', 'archived')`)
+    await pg.query(`delete from national_offer_classifications where offer_id in ('o-miss', 'o-arch2')`)
+    expect((await one<{ n: number }>(`select national_reconcile_classification_queue(500) as n`))?.n).toBe(1)
+    expect((await queueRow("o-miss"))?.status).toBe("pending")
+    expect(await queueRow("o-arch2")).toBeUndefined()
+    expect((await one<{ n: number }>(`select national_reconcile_classification_queue(500) as n`))?.n).toBe(0)
   })
 
   it("counts classification spend against the shared monthly budget", async () => {
@@ -240,6 +297,7 @@ describe("classification migration", () => {
   })
 
   it("verifies, rolls back only its own objects, and reapplies cleanly", async () => {
+    await pg.query(`select national_reconcile_classification_queue(500)`)
     const installed = await runVerify()
     expect(installed.length).toBeGreaterThan(10)
     expect(installed.filter((row) => row.ok === false)).toEqual([])
@@ -255,6 +313,8 @@ describe("classification migration", () => {
     await pg.query(`insert into national_offers (id, brand_id, title) values ('o-after', 'b1', 'Still works')`)
 
     await pg.exec(migration)
+    // o-after was inserted while the trigger was absent; the cron's reconcile step picks it up.
+    expect((await one<{ n: number }>(`select national_reconcile_classification_queue(500) as n`))?.n).toBeGreaterThanOrEqual(1)
     expect((await runVerify()).filter((row) => row.ok === false)).toEqual([])
   })
 })

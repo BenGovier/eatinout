@@ -9,6 +9,7 @@ const GROUP_LABEL: Record<TaxonomyGroup, string> = {
   food: "Food type",
   deal: "Saving type",
   occasion: "Dining occasion",
+  price: "Price",
 }
 
 type TaxonomyResponse = { success: boolean; tags?: TaxonomyTag[]; message?: string }

@@ -18,11 +18,14 @@ import { CLASSIFIER_VERSION } from "./taxonomy"
 
 const MAX_OUTPUT_TOKENS = 300
 const LEASE_SECONDS = 300
+const RECONCILE_LIMIT = 500
 
 export type ClassificationRunStatus = "completed" | "disabled" | "not_configured" | "ai_disabled" | "not_installed"
 
 export type ClassificationRunSummary = {
   status: ClassificationRunStatus
+  /** Offers that had no queue row and were queued by this run. */
+  reconciled: number
   claimed: number
   classified: number
   retryScheduled: number
@@ -36,7 +39,7 @@ export type ClassificationDeps = { extract?: ExtractFn; env?: NodeJS.ProcessEnv 
 const NOT_INSTALLED = new Set(["PGRST202", "42883", "PGRST205", "42P01"])
 
 function emptySummary(status: ClassificationRunStatus): ClassificationRunSummary {
-  return { status, claimed: 0, classified: 0, retryScheduled: 0, needsAttention: 0, released: 0, budgetStopped: false }
+  return { status, reconciled: 0, claimed: 0, classified: 0, retryScheduled: 0, needsAttention: 0, released: 0, budgetStopped: false }
 }
 
 function firstRow<T>(data: unknown): T | null {
@@ -53,9 +56,18 @@ export async function processClassificationQueue(
   deps: ClassificationDeps = {},
 ): Promise<ClassificationRunSummary> {
   const env = deps.env ?? process.env
-  if (!automationMasterSwitchOn(env)) return emptySummary("disabled")
+  // Queues any offer the insert trigger missed. Database only, no AI spend, so it runs on every cron pass.
+  const reconcile = await db.rpc("national_reconcile_classification_queue", { p_limit: RECONCILE_LIMIT })
+  if (reconcile.error) {
+    if (NOT_INSTALLED.has(reconcile.error.code ?? "")) return emptySummary("not_installed")
+    throw new Error(`classification reconcile failed: ${reconcile.error.message}`)
+  }
+  const reconciled = typeof reconcile.data === "number" ? reconcile.data : Number(reconcile.data ?? 0) || 0
+  const withReconciled = (summary: ClassificationRunSummary) => ({ ...summary, reconciled })
+
+  if (!automationMasterSwitchOn(env)) return withReconciled(emptySummary("disabled"))
   const config = providerConfig(env)
-  if (!config.openaiApiKey) return emptySummary("not_configured")
+  if (!config.openaiApiKey) return withReconciled(emptySummary("not_configured"))
   const extract = deps.extract ?? openaiExtract
 
   const settings = await db
@@ -64,7 +76,7 @@ export async function processClassificationQueue(
     .eq("id", SETTINGS_ID)
     .maybeSingle<{ ai_extraction_enabled: boolean }>()
   if (settings.error) throw new Error(`classification settings unavailable: ${settings.error.message}`)
-  if (!settings.data?.ai_extraction_enabled) return emptySummary("ai_disabled")
+  if (!settings.data?.ai_extraction_enabled) return withReconciled(emptySummary("ai_disabled"))
 
   const leaseOwner = `classify-${randomUUID()}`
   const claim = await db.rpc("national_claim_offer_classifications", {
@@ -73,11 +85,11 @@ export async function processClassificationQueue(
     p_lease_seconds: LEASE_SECONDS,
   })
   if (claim.error) {
-    if (NOT_INSTALLED.has(claim.error.code ?? "")) return emptySummary("not_installed")
+    if (NOT_INSTALLED.has(claim.error.code ?? "")) return withReconciled(emptySummary("not_installed"))
     throw new Error(`classification claim failed: ${claim.error.message}`)
   }
   const claimed = ((claim.data ?? []) as { claimed_offer_id: string; attempts: number }[])
-  const summary = emptySummary("completed")
+  const summary = withReconciled(emptySummary("completed"))
   summary.claimed = claimed.length
   if (!claimed.length) return summary
 
@@ -188,7 +200,7 @@ export async function processClassificationQueue(
         continue
       }
       const keys = mergeClassification(parsed, input)
-      const tagIds = [...keys.food, ...keys.deal, ...keys.occasion]
+      const tagIds = [...keys.food, ...keys.deal, ...keys.occasion, ...keys.price]
         .map((key) => tagIdByKey.get(key))
         .filter((id): id is string => Boolean(id))
       if (totalKeys(keys) === 0 || tagIds.length === 0) {
@@ -204,6 +216,8 @@ export async function processClassificationQueue(
       })
       if (done.error) throw new Error(`complete failed: ${done.error.message}`)
       if (done.data === "classified") summary.classified += 1
+      // Zero valid tags is never a success: it counts as a failed attempt (retry, then Needs attention).
+      else if (done.data === "no_valid_tags") await fail(offerId, "no_categories")
     } catch (error) {
       console.error("[national-classification] offer_failed", {
         offerId,
