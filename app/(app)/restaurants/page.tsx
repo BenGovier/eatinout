@@ -12,8 +12,13 @@ import {
   Heart,
   ChevronDown,
 } from "lucide-react"
-import { BigBrandsHero } from "@/components/home/BigBrandsHero"
-import { BigBrandsCarousel } from "@/components/home/BigBrandsCarousel"
+import { BigChainDiscovery } from "@/components/national/big-chain-discovery"
+import {
+  DiscoveryTabs,
+  discoveryPanelId,
+  discoveryTabId,
+  type DiscoveryTab,
+} from "@/components/restaurants/discovery-tabs"
 
 const MOBILE_CUISINE_LABELS: Record<string, string> = {
   "Indian & South Asian": "Indian",
@@ -306,6 +311,21 @@ export default function RestaurantsPage() {
   })
 
   const [showWelcomeLocationModal, setShowWelcomeLocationModal] = useState(false)
+
+  const [activeTab, setActiveTab] = useState<DiscoveryTab>("chains")
+  const activeTabRef = useRef<DiscoveryTab>("chains")
+  useEffect(() => {
+    const saved = sessionStorage.getItem("restaurantsDiscoveryTab")
+    if (saved === "chains" || saved === "independent") {
+      activeTabRef.current = saved
+      setActiveTab(saved)
+    }
+  }, [])
+  const selectTab = useCallback((tab: DiscoveryTab) => {
+    activeTabRef.current = tab
+    setActiveTab(tab)
+    sessionStorage.setItem("restaurantsDiscoveryTab", tab)
+  }, [])
 
   // True once the first restaurant fetch has resolved. Used to ensure the
   // full-screen branded loader only appears on initial load, never on filter changes.
@@ -608,6 +628,7 @@ export default function RestaurantsPage() {
 
   useEffect(() => {
     const handleScroll = () => {
+      if (activeTabRef.current !== "independent") return
       if (pageState.loading || !pageState.pagination.hasNextPage) return
 
       const scrollTop = window.scrollY
@@ -1079,19 +1100,35 @@ export default function RestaurantsPage() {
   return (
     <>
       {(!initialLoadComplete || !minLoaderTimeElapsed) && <RestaurantsLoader />}
-      <main className="min-h-screen bg-[#FFFBF7] pb-20">
-        <div className="mx-auto max-w-6xl space-y-6 px-4 pt-4">
-          <BigBrandsHero />
-          <BigBrandsCarousel />
+      <main className="min-h-screen overflow-x-clip bg-[#FFFBF7] pb-20">
+        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 pt-4">
+          <h1 className="sr-only">Restaurant offers</h1>
+          <DiscoveryTabs active={activeTab} onChange={selectTab} />
         </div>
 
-        <section aria-labelledby="local-deals-heading" className="mx-auto max-w-6xl space-y-3 px-4 pt-7">
+        <div
+          role="tabpanel"
+          id={discoveryPanelId("chains")}
+          aria-labelledby={discoveryTabId("chains")}
+          hidden={activeTab !== "chains"}
+          className="mx-auto max-w-6xl px-4 pt-4"
+        >
+          <BigChainDiscovery />
+        </div>
+
+        <div
+          role="tabpanel"
+          id={discoveryPanelId("independent")}
+          aria-labelledby={discoveryTabId("independent")}
+          hidden={activeTab !== "independent"}
+        >
+        <section aria-labelledby="local-deals-heading" className="mx-auto max-w-6xl space-y-3 px-4 pt-4">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <h2 id="local-deals-heading" className="text-xl font-extrabold leading-tight text-gray-900">
                 {selectedAreaName ? `Deals in ${selectedAreaName}` : "Local restaurant deals"}
               </h2>
-              <p className="text-sm text-gray-600">Explore restaurant offers around you.</p>
+              <p className="text-sm text-gray-600">Exclusive offers for EatinOut members.</p>
             </div>
 
                 <div className="relative z-40 shrink-0" ref={locationDropdownRef}>
@@ -1615,6 +1652,7 @@ export default function RestaurantsPage() {
               </div>
             )}
         </section>
+        </div>
 
         <WelcomeLocationModal
           isOpen={showWelcomeLocationModal}

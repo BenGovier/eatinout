@@ -1,4 +1,5 @@
 import { publicImageUrl } from "@/lib/national/public-offer"
+import type { DiscoveryMerchant } from "@/lib/national/discovery"
 import { hasText, isMissingReviewDeadline, isOfferLive, liveWindowFilter } from "@/lib/national/public-offer-rules"
 
 export const MERCHANT_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -252,6 +253,77 @@ async function loadPublicCatalogue(nowDate: Date) {
 export async function listMerchantSummaries(nowDate = new Date()): Promise<PublicMerchantSummary[]> {
   const { brands, offers } = await loadPublicCatalogue(nowDate)
   return buildMerchantSummaries(brands, offers, nowDate.getTime())
+}
+
+const UNDEFINED_TABLE = "42P01"
+const TAG_LOOKUP_CHUNK = 200
+
+/** Taxonomy keys per offer from the stored classification; an absent tags table yields no categories. */
+async function selectOfferCategories(client: AdminClient, offerIds: string[]): Promise<Map<string, string[]>> {
+  const byOffer = new Map<string, string[]>()
+  if (offerIds.length === 0) return byOffer
+
+  const tags = await client.from("tags").select("id, taxonomy_key").not("taxonomy_key", "is", null).eq("is_active", true)
+  if (tags.error) {
+    if (tags.error.code === UNDEFINED_COLUMN) return byOffer
+    throw new MerchantDataError(tags.error.message)
+  }
+  const keyByTag = new Map(
+    ((tags.data ?? []) as { id: string | number; taxonomy_key: string }[]).map((t) => [String(t.id), t.taxonomy_key]),
+  )
+
+  for (let i = 0; i < offerIds.length; i += TAG_LOOKUP_CHUNK) {
+    const { data, error } = await client
+      .from("national_offer_tags")
+      .select("offer_id, tag_id")
+      .in("offer_id", offerIds.slice(i, i + TAG_LOOKUP_CHUNK))
+    if (error) {
+      if (error.code === UNDEFINED_TABLE) return byOffer
+      throw new MerchantDataError(error.message)
+    }
+    for (const row of (data ?? []) as { offer_id: string; tag_id: string | number }[]) {
+      const key = keyByTag.get(String(row.tag_id))
+      if (!key) continue
+      const list = byOffer.get(row.offer_id)
+      if (list) list.push(key)
+      else byOffer.set(row.offer_id, [key])
+    }
+  }
+  return byOffer
+}
+
+/** Every public merchant with all its live offers and their assigned categories, for client-side discovery. */
+export async function listDiscoveryMerchants(nowDate = new Date()): Promise<DiscoveryMerchant[]> {
+  const { brands, offers } = await loadPublicCatalogue(nowDate)
+  const now = nowDate.getTime()
+  const summaries = buildMerchantSummaries(brands, offers, now)
+  const categories = await selectOfferCategories(
+    await getClient(),
+    offers.map((o) => o.id),
+  )
+  const brandById = new Map(brands.map((b) => [b.id, b]))
+
+  return summaries.map((summary) => {
+    const brand = brandById.get(summary.id) as BrandRow
+    const live = toPublicOffers(
+      offers.filter((o) => o.brand_id === brand.id),
+      now,
+    )
+    return {
+      id: summary.id,
+      name: summary.name,
+      slug: summary.slug,
+      logo_url: summary.logo_url,
+      main_image_url: summary.main_image_url,
+      offers: live.map((offer) => ({
+        id: offer.id,
+        title: offer.title,
+        deal_label: offer.deal_label,
+        description: offer.description,
+        categories: [...new Set(categories.get(offer.id) ?? [])].sort(),
+      })),
+    }
+  })
 }
 
 /** Merchant summaries and carousel offers from one catalogue read, so both always agree on what is live. */
