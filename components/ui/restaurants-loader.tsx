@@ -4,45 +4,48 @@ import Image from "next/image"
 import { PREVIEW_BRAND_ROSTER } from "@/components/homepage/brand-roster"
 
 /**
- * Only live catalogue brands are shown. Planned ("coming soon") artwork is gated by a server-only
- * env check, which this client component cannot read, so it is excluded everywhere.
+ * Mirrors `showsPreviewRoster()` on the client: Vercel inlines `NEXT_PUBLIC_VERCEL_ENV` at build time,
+ * so planned-brand artwork stays out of Production without any extra request.
  */
-const LIVE_BRANDS = PREVIEW_BRAND_ROSTER.filter((brand) => !brand.comingSoon)
-const TOP_ROW = LIVE_BRANDS.filter((_, index) => index % 2 === 0)
-const BOTTOM_ROW = LIVE_BRANDS.filter((_, index) => index % 2 === 1)
+const SHOW_FULL_ROSTER = process.env.NEXT_PUBLIC_VERCEL_ENV !== "production"
+const BRANDS = SHOW_FULL_ROSTER ? PREVIEW_BRAND_ROSTER : PREVIEW_BRAND_ROSTER.filter((brand) => !brand.comingSoon)
 
-/** Each half of a track repeats its brands enough to span wide screens, so the -50% loop is seamless. */
-const REPEATS_PER_HALF = 4
+/** Alternate entries feed the two rows, so neither row shares a brand with the other. */
+const TOP_ROW = BRANDS.filter((_, index) => index % 2 === 0)
+const BOTTOM_ROW = BRANDS.filter((_, index) => index % 2 === 1)
 
-type Brand = (typeof LIVE_BRANDS)[number]
+/**
+ * A row needs enough unique tiles to be wider than the visible strip (max 768px) for one copy to fill it
+ * without a brand appearing twice on screen. The short live-only Production row is repeated to fill the strip.
+ */
+const MIN_UNIQUE_TILES = 8
 
-function LogoTile({ brand, repeat }: { brand: Brand; repeat: boolean }) {
+type Brand = (typeof BRANDS)[number]
+
+function LogoTile({ brand }: { brand: Brand }) {
   return (
-    <li
-      data-repeat={repeat ? "true" : undefined}
-      className="flex h-12 w-24 shrink-0 items-center justify-center overflow-hidden rounded-md border border-[#E4E6E3] bg-[#FFFFFF] sm:h-14 sm:w-28"
-      style={brand.tileColor ? { backgroundColor: brand.tileColor, borderColor: brand.tileColor } : undefined}
-    >
+    <li className="flex h-16 w-28 shrink-0 items-center justify-center rounded-md border border-[#E4E6E3] bg-[#FFFFFF] p-2 sm:h-[4.5rem] sm:w-36 sm:p-2.5">
       <img
         src={brand.logoUrl || "/placeholder.svg"}
         alt=""
-        width={112}
-        height={56}
+        width={124}
+        height={52}
         decoding="async"
         draggable={false}
-        className={brand.tileColor ? "h-full w-full object-contain p-1" : "h-full w-full object-contain p-1.5"}
+        className="h-full w-full rounded-sm object-contain"
       />
     </li>
   )
 }
 
 function LogoRow({ brands, direction }: { brands: Brand[]; direction: "forward" | "reverse" }) {
-  const half = Array.from({ length: REPEATS_PER_HALF }, () => brands).flat()
+  const repeats = brands.length >= MIN_UNIQUE_TILES ? 1 : Math.ceil(MIN_UNIQUE_TILES / Math.max(brands.length, 1))
+  const half = Array.from({ length: repeats }, () => brands).flat()
   return (
     <div className="eio-loader-row overflow-hidden">
-      <ul className="eio-loader-track flex w-max gap-3" data-direction={direction}>
+      <ul className="eio-loader-track flex w-max" data-direction={direction}>
         {[...half, ...half].map((brand, index) => (
-          <LogoTile key={`${brand.id}-${index}`} brand={brand} repeat={index >= brands.length} />
+          <LogoTile key={`${brand.id}-${index}`} brand={brand} />
         ))}
       </ul>
     </div>
@@ -87,11 +90,15 @@ export function RestaurantsLoader() {
 
       <style jsx>{`
         .eio-loader-logos {
-          -webkit-mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
-          mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
+          -webkit-mask-image: linear-gradient(to right, transparent, #000 10%, #000 90%, transparent);
+          mask-image: linear-gradient(to right, transparent, #000 10%, #000 90%, transparent);
+        }
+        /* Spacing lives on each tile (not flex gap) so the two copies are identical widths and the -50% loop is seamless. */
+        .eio-loader-logos :global(.eio-loader-track > li) {
+          margin-right: 0.75rem;
         }
         .eio-loader-logos :global(.eio-loader-track) {
-          animation: eio-loader-marquee 38s linear infinite;
+          animation: eio-loader-marquee 48s linear infinite;
           will-change: transform;
         }
         .eio-loader-logos :global(.eio-loader-track[data-direction="reverse"]) {
@@ -129,13 +136,32 @@ export function RestaurantsLoader() {
             display: flex;
             justify-content: center;
           }
-          .eio-loader-logos :global([data-repeat="true"]) {
+          .eio-loader-logos :global(.eio-loader-track) {
+            width: auto;
+          }
+          .eio-loader-logos :global(.eio-loader-track > li:last-child) {
+            margin-right: 0;
+          }
+          .eio-loader-logos :global(.eio-loader-track > li:nth-child(n + 4)) {
             display: none;
           }
           .eio-loader-bar {
             transform: none;
             width: 100%;
             opacity: 0.6;
+          }
+        }
+        @media (prefers-reduced-motion: reduce) and (max-width: 639px) {
+          .eio-loader-logos :global(.eio-loader-track > li:nth-child(3)) {
+            margin-right: 0;
+          }
+        }
+        @media (prefers-reduced-motion: reduce) and (min-width: 640px) {
+          .eio-loader-logos :global(.eio-loader-track > li:nth-child(-n + 5)) {
+            display: flex;
+          }
+          .eio-loader-logos :global(.eio-loader-track > li:nth-child(5)) {
+            margin-right: 0;
           }
         }
       `}</style>
