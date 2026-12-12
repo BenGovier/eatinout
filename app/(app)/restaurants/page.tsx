@@ -1100,8 +1100,8 @@ export default function RestaurantsPage() {
   return (
     <>
       {(!initialLoadComplete || !minLoaderTimeElapsed) && <RestaurantsLoader />}
-      <main className="min-h-screen overflow-x-clip bg-[#FFFBF7] pb-20">
-        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 pt-4">
+      <main className="min-h-screen overflow-x-clip bg-[#F5F5F3] pb-20 text-[#20242B]">
+        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 pt-5 md:pt-8">
           <h1 className="sr-only">Restaurant offers</h1>
           <DiscoveryTabs active={activeTab} onChange={selectTab} />
         </div>
@@ -1111,7 +1111,7 @@ export default function RestaurantsPage() {
           id={discoveryPanelId("chains")}
           aria-labelledby={discoveryTabId("chains")}
           hidden={activeTab !== "chains"}
-          className="mx-auto max-w-6xl px-4 pt-4"
+          className="mx-auto max-w-6xl px-4 pt-6"
         >
           <BigChainDiscovery />
         </div>
@@ -1122,19 +1122,20 @@ export default function RestaurantsPage() {
           aria-labelledby={discoveryTabId("independent")}
           hidden={activeTab !== "independent"}
         >
-        <section aria-labelledby="local-deals-heading" className="mx-auto max-w-6xl space-y-3 px-4 pt-4">
+        <section aria-labelledby="local-deals-heading" className="mx-auto flex max-w-6xl flex-col gap-4 px-4 pt-6">
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2 id="local-deals-heading" className="text-xl font-extrabold leading-tight text-gray-900">
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <h2 id="local-deals-heading" className="text-balance text-2xl font-bold tracking-tight text-[#20242B]">
                 {selectedAreaName ? `Deals in ${selectedAreaName}` : "Local restaurant deals"}
               </h2>
-              <p className="text-sm text-gray-600">Exclusive offers for EatinOut members.</p>
+              <p className="text-pretty text-sm leading-relaxed text-gray-600">Exclusive offers for EatinOut members.</p>
+              <span aria-hidden="true" className="mt-1 h-0.5 w-8 bg-[#DC3545]" />
             </div>
 
                 <div className="relative z-40 shrink-0" ref={locationDropdownRef}>
                   <button
                     type="button"
-                    className="flex min-h-10 max-w-[140px] items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 text-sm font-semibold text-gray-800 shadow-sm transition-colors hover:border-[#DC3545]"
+                    className="flex min-h-10 max-w-[140px] items-center gap-1.5 rounded-md border border-gray-200 bg-white px-3 text-sm font-semibold text-[#20242B] transition-colors hover:border-[#20242B]"
                     onClick={() => setUIState(prev => ({ ...prev, showLocationDropdown: !prev.showLocationDropdown }))}
                     aria-haspopup="listbox"
                     aria-expanded={uiState.showLocationDropdown}
@@ -1190,12 +1191,12 @@ export default function RestaurantsPage() {
                           setUIState(prev => ({ ...prev, showLocationDropdown: false }))
                         }}
                         className={`w-full text-left px-3 py-2.5 transition-colors border-b border-gray-200 text-sm font-semibold ${!filterState.selectedLocation
-                          ? 'bg-[#DC3545]/5 text-[#DC3545]'
-                          : 'hover:bg-gray-50 text-gray-700'
+                          ? 'bg-[#F0F1F3] text-[#20242B]'
+                          : 'hover:bg-[#F0F1F3] text-gray-700'
                           }`}
                       >
                         <div className="flex items-center gap-2">
-                          <MapPin className={`h-3.5 w-3.5 ${!filterState.selectedLocation ? 'text-[#DC3545]' : 'text-gray-400'}`} />
+                          <MapPin className={`h-3.5 w-3.5 ${!filterState.selectedLocation ? 'text-[#20242B]' : 'text-gray-400'}`} />
                           <span>All Locations</span>
                         </div>
                       </button>
@@ -1215,8 +1216,8 @@ export default function RestaurantsPage() {
                               setUIState(prev => ({ ...prev, showLocationDropdown: false }))
                             }}
                             className={`w-full text-left px-3 py-2.5 transition-colors border-b border-gray-100 last:border-b-0 text-sm ${filterState.selectedLocationId === area.value
-                              ? 'bg-[#DC3545]/5 font-semibold'
-                              : 'hover:bg-gray-50'
+                              ? 'bg-[#F0F1F3] font-semibold'
+                              : 'hover:bg-[#F0F1F3]'
                               }`}
                           >
                             <div className="flex items-center gap-2">
@@ -1236,14 +1237,14 @@ export default function RestaurantsPage() {
           </div>
 
           <div className="relative">
-            <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[#DC3545]" aria-hidden="true" />
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-500" aria-hidden="true" />
             <Input
               type="search"
               placeholder="Search restaurants or offers"
               aria-label="Search restaurants or offers"
               value={filterState.searchTerm}
               onChange={handleSearchChange}
-              className={`h-12 w-full rounded-full border-gray-200 bg-white pl-11 text-base shadow-sm focus-visible:ring-2 focus-visible:ring-[#DC3545] [&::-webkit-search-cancel-button]:hidden ${filterState.searchTerm ? "pr-24" : "pr-16"}`}
+              className={`h-12 w-full rounded-lg border-gray-200 bg-white pl-11 text-base text-[#20242B] shadow-none placeholder:text-gray-500 focus-visible:border-[#20242B] focus-visible:ring-1 focus-visible:ring-[#20242B] focus-visible:ring-offset-0 [&::-webkit-search-cancel-button]:hidden ${filterState.searchTerm ? "pr-24" : "pr-16"}`}
             />
             <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center">
               {filterState.searchTerm && (
@@ -1263,7 +1264,7 @@ export default function RestaurantsPage() {
               <button
                 type="button"
                 onClick={() => setUIState(prev => ({ ...prev, showFilters: !prev.showFilters }))}
-                className="flex h-10 w-12 items-center justify-center rounded-full text-[#DC3545] transition-colors hover:bg-[#DC3545]/5"
+                className={`flex h-10 w-12 items-center justify-center rounded-md transition-colors ${uiState.showFilters ? "bg-[#20242B] text-white" : "text-[#20242B] hover:bg-[#F0F1F3]"}`}
                 aria-label="Filters"
                 aria-expanded={uiState.showFilters}
               >
@@ -1276,7 +1277,7 @@ export default function RestaurantsPage() {
             <div className="flex min-w-max gap-2 pb-1">
               {metaState.cuisineTypesLoading ? (
                 [...Array(5)].map((_, i) => (
-                  <div key={i} className="h-10 w-20 animate-pulse rounded-full bg-gray-200" />
+                  <div key={i} className="h-9 w-20 animate-pulse rounded-md bg-[#F0F1F3]" />
                 ))
               ) : (
                 <>
@@ -1284,9 +1285,9 @@ export default function RestaurantsPage() {
                     type="button"
                     onClick={() => setFilterState(prev => ({ ...prev, selectedCuisineIds: [], selectedCuisines: [] }))}
                     aria-pressed={filterState.selectedCuisineIds.length === 0}
-                    className={`h-10 rounded-full border px-5 text-sm font-semibold transition-colors ${filterState.selectedCuisineIds.length === 0
-                      ? "border-[#DC3545] bg-[#DC3545] text-white"
-                      : "border-gray-200 bg-white text-gray-800 hover:border-[#DC3545]"
+                    className={`h-9 rounded-md border px-4 text-sm font-semibold transition-colors ${filterState.selectedCuisineIds.length === 0
+                      ? "border-[#20242B] bg-[#20242B] text-white"
+                      : "border-gray-200 bg-white text-[#20242B] hover:border-[#20242B]"
                       }`}
                   >
                     All
@@ -1299,9 +1300,9 @@ export default function RestaurantsPage() {
                         type="button"
                         onClick={() => toggleCuisine(cuisine.value, cuisine.label)}
                         aria-pressed={isSelected}
-                        className={`h-10 whitespace-nowrap rounded-full border px-4 text-sm font-medium transition-colors ${isSelected
-                          ? "border-[#DC3545] bg-[#DC3545] text-white"
-                          : "border-gray-200 bg-white text-gray-800 hover:border-[#DC3545]"
+                        className={`h-9 whitespace-nowrap rounded-md border px-3.5 text-sm font-medium transition-colors ${isSelected
+                          ? "border-[#20242B] bg-[#20242B] text-white"
+                          : "border-gray-200 bg-white text-[#20242B] hover:border-[#20242B]"
                           }`}
                       >
                         {MOBILE_CUISINE_LABELS[cuisine.label] ? (
@@ -1325,7 +1326,7 @@ export default function RestaurantsPage() {
           <div className="bg-white border-b border-gray-100 px-4 pb-6 space-y-4 md:space-y-6">
             {filterState.selectedLocation && (
               <div className="flex items-center gap-2 pt-2">
-                <Badge variant="secondary" className="bg-primary/10 text-primary border-primary/20">
+                <Badge variant="secondary" className="rounded-md border-transparent bg-[#F0F1F3] text-[#20242B]">
                   {filterState.selectedLocation}
                 </Badge>
                 <button
@@ -1346,22 +1347,22 @@ export default function RestaurantsPage() {
             {(filterState.selectedMealTimes.length > 0 || filterState.selectedCuisines.length > 0 || filterState.selectedDays.length > 0 || filterState.selectedDining.length > 0) && (
               <div className="flex flex-wrap items-center gap-2 pt-2">
                 {filterState.selectedMealTimes.map((mealTime) => (
-                  <Badge key={mealTime} variant="secondary" className="bg-primary/10 text-primary border-primary/20">
+                  <Badge key={mealTime} variant="secondary" className="rounded-md border-transparent bg-[#F0F1F3] text-[#20242B]">
                     {mealTime}
                   </Badge>
                 ))}
                 {filterState.selectedCuisines.map((cuisine) => (
-                  <Badge key={cuisine} variant="secondary" className="bg-primary/10 text-primary border-primary/20">
+                  <Badge key={cuisine} variant="secondary" className="rounded-md border-transparent bg-[#F0F1F3] text-[#20242B]">
                     {cuisine}
                   </Badge>
                 ))}
                 {filterState.selectedDays.map((day) => (
-                  <Badge key={day} variant="secondary" className="bg-primary/10 text-primary border-primary/20">
+                  <Badge key={day} variant="secondary" className="rounded-md border-transparent bg-[#F0F1F3] text-[#20242B]">
                     {day}
                   </Badge>
                 ))}
                 {filterState.selectedDining.map((dining) => (
-                  <Badge key={dining} variant="secondary" className="bg-primary/10 text-primary border-primary/20">
+                  <Badge key={dining} variant="secondary" className="rounded-md border-transparent bg-[#F0F1F3] text-[#20242B]">
                     {dining === "dine-in" ? "Dine In" : "Takeaway"}
                   </Badge>
                 ))}
@@ -1378,7 +1379,7 @@ export default function RestaurantsPage() {
                       variant={filterState.selectedDayValues.includes(day.value) ? "default" : "outline"}
                       size="sm"
                       onClick={() => toggleDay(day.value, day.label)}
-                      className={filterState.selectedDayValues.includes(day.value) ? "bg-primary hover:bg-primary/90 text-white rounded-2xl" : "rounded-2xl"}
+                      className={filterState.selectedDayValues.includes(day.value) ? "rounded-md border-[#20242B] bg-[#20242B] text-white hover:bg-[#20242B]/90" : "rounded-md border-gray-200 bg-white text-[#20242B] hover:border-[#20242B] hover:bg-[#F0F1F3]"}
                     >
                       {day.label}
                     </Button>
@@ -1392,14 +1393,14 @@ export default function RestaurantsPage() {
                   <Button
                     variant={filterState.selectedDining.includes("dine-in") ? "default" : "outline"}
                     onClick={() => toggleDining("dine-in")}
-                    className={filterState.selectedDining.includes("dine-in") ? "bg-primary hover:bg-primary/90 text-white rounded-2xl" : "rounded-2xl"}
+                    className={filterState.selectedDining.includes("dine-in") ? "rounded-md border-[#20242B] bg-[#20242B] text-white hover:bg-[#20242B]/90" : "rounded-md border-gray-200 bg-white text-[#20242B] hover:border-[#20242B] hover:bg-[#F0F1F3]"}
                   >
                     Dine In
                   </Button>
                   <Button
                     variant={filterState.selectedDining.includes("takeaway") ? "default" : "outline"}
                     onClick={() => toggleDining("takeaway")}
-                    className={filterState.selectedDining.includes("takeaway") ? "bg-primary hover:bg-primary/90 text-white rounded-2xl" : "rounded-2xl "}
+                    className={filterState.selectedDining.includes("takeaway") ? "rounded-md border-[#20242B] bg-[#20242B] text-white hover:bg-[#20242B]/90" : "rounded-md border-gray-200 bg-white text-[#20242B] hover:border-[#20242B] hover:bg-[#F0F1F3]"}
                   >
                     Takeaway
                   </Button>
@@ -1415,7 +1416,7 @@ export default function RestaurantsPage() {
                       variant={filterState.selectedMealTimes.includes(mealTime) ? "default" : "outline"}
                       size="sm"
                       onClick={() => toggleMealTime(mealTime)}
-                      className={filterState.selectedMealTimes.includes(mealTime) ? "bg-primary hover:bg-primary/90 text-white rounded-2xl" : "rounded-2xl"}
+                      className={filterState.selectedMealTimes.includes(mealTime) ? "rounded-md border-[#20242B] bg-[#20242B] text-white hover:bg-[#20242B]/90" : "rounded-md border-gray-200 bg-white text-[#20242B] hover:border-[#20242B] hover:bg-[#F0F1F3]"}
                     >
                       {mealTime}
                     </Button>
@@ -1430,7 +1431,7 @@ export default function RestaurantsPage() {
                     clearScrollPosition()
                     saveFilterState()
                   }}
-                  className="flex-1 bg-primary hover:bg-primary/90 text-white rounded-2xl"
+                  className="flex-1 rounded-md bg-[#20242B] text-white hover:bg-[#20242B]/90"
                 >
                   Apply Filters
                 </Button>
@@ -1452,7 +1453,7 @@ export default function RestaurantsPage() {
                     clearScrollPosition()
                     clearFilterState()
                   }}
-                  className="flex-1 rounded-2xl"
+                  className="flex-1 rounded-md border-gray-200 text-[#20242B] hover:bg-[#F0F1F3]"
                 >
                   Reset
                 </Button>
@@ -1471,7 +1472,7 @@ export default function RestaurantsPage() {
 
         {/* Conditionally render AuthCarouselList */}
         {shouldShowCarousels && (
-          <div className="bg-[#FFFBF7] pb-6" id="restaurant-list">
+          <div className="bg-[#F5F5F3] pb-6" id="restaurant-list">
             <AuthCarouselList
               areaId={filterState.selectedLocationId || undefined}
               getAreaNames={getAreaNames}
@@ -1530,9 +1531,9 @@ export default function RestaurantsPage() {
                         handleRestaurantNavigate(restaurantHref)
                       }
                     }}
-                    className="group flex h-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#eb221c] focus-visible:ring-offset-2"
+                    className="group flex h-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-lg border border-gray-200 bg-white transition-colors hover:border-gray-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#20242B] focus-visible:ring-offset-2"
                   >
-                    <div className="relative aspect-[4/3] w-full overflow-hidden bg-gray-100">
+                    <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#F0F1F3]">
                       <Image
                         src={restaurant.imageUrl || "/placeholder.svg"}
                         alt=""
@@ -1576,8 +1577,8 @@ export default function RestaurantsPage() {
                       </button>
                     </div>
 
-                    <div className="flex flex-1 flex-col gap-1 p-2.5">
-                      <h3 className="line-clamp-2 text-[13px] font-semibold leading-snug text-gray-900 sm:text-sm">
+                    <div className="flex flex-1 flex-col gap-1 p-3">
+                      <h3 className="line-clamp-2 text-sm font-semibold leading-snug tracking-tight text-[#20242B]">
                         {restaurant.name}
                       </h3>
                       {restaurant.city && (
@@ -1587,7 +1588,7 @@ export default function RestaurantsPage() {
                         </p>
                       )}
                       {heroOffer?.discount && (
-                        <p className="mt-auto line-clamp-1 pt-0.5 text-[12px] font-semibold leading-snug text-[#eb221c] sm:text-[13px]">
+                        <p className="mt-auto line-clamp-1 pt-1 text-[13px] font-semibold leading-snug text-[#176B4D]">
                           {heroOffer.discount}
                         </p>
                       )}
@@ -1605,8 +1606,8 @@ export default function RestaurantsPage() {
               hasFilters &&
               visibleRestaurants.length === 0 && (
                 <div className="col-span-full">
-                  <div className="rounded-2xl border border-dashed border-[#DC3545]/30 bg-white p-6 text-center shadow-sm">
-                    <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#DC3545]/10 text-[#DC3545]">
+                  <div className="rounded-lg border border-gray-200 bg-white p-6 text-center">
+                    <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-md bg-[#F0F1F3] text-[#20242B]">
                       <Search className="h-6 w-6" />
                     </div>
                     <h3 className="text-lg font-semibold text-gray-900">No matches found</h3>
@@ -1632,7 +1633,7 @@ export default function RestaurantsPage() {
                           clearScrollPosition()
                           clearFilterState()
                         }}
-                        className="rounded-full"
+                        className="rounded-md border-gray-200 text-[#20242B] hover:bg-[#F0F1F3]"
                       >
                         Clear filters
                       </Button>

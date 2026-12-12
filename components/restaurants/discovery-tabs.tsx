@@ -38,7 +38,7 @@ export function DiscoveryTabs({ active, onChange }: { active: DiscoveryTab; onCh
       role="tablist"
       aria-label="Offer type"
       onKeyDown={onKeyDown}
-      className="grid grid-cols-2 gap-1 rounded-2xl border border-gray-200 bg-white p-1 shadow-sm"
+      className="grid grid-cols-2 gap-1 rounded-lg bg-[#F0F1F3] p-1"
     >
       {DISCOVERY_TABS.map(({ id, label, note, icon: Icon }) => {
         const selected = id === active
@@ -55,14 +55,14 @@ export function DiscoveryTabs({ active, onChange }: { active: DiscoveryTab; onCh
             aria-controls={discoveryPanelId(id)}
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(id)}
-            className={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC3545] focus-visible:ring-offset-1 ${
-              selected ? "bg-[#DC3545] text-white shadow-sm" : "text-gray-800 hover:bg-[#DC3545]/5"
+            className={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-md px-2 py-2 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#20242B] focus-visible:ring-offset-2 focus-visible:ring-offset-[#F0F1F3] ${
+              selected ? "bg-[#20242B] text-white shadow-sm" : "text-[#20242B] hover:bg-white/70"
             }`}
           >
-            <span className="text-pretty text-sm font-extrabold leading-tight sm:text-base">{label}</span>
+            <span className="text-pretty text-sm font-semibold leading-tight tracking-tight sm:text-[15px]">{label}</span>
             <span
-              className={`inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide ${
-                selected ? "text-white/85" : "text-gray-500"
+              className={`inline-flex items-center gap-1 text-[11px] font-medium uppercase tracking-wider ${
+                selected ? "text-white/70" : "text-gray-500"
               }`}
             >
               <Icon className="h-3 w-3" aria-hidden="true" />
