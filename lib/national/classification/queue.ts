@@ -200,7 +200,7 @@ export async function processClassificationQueue(
         continue
       }
       const keys = mergeClassification(parsed, input)
-      const tagIds = [...keys.food, ...keys.deal, ...keys.occasion, ...keys.price]
+      const tagIds = [...keys.food, ...keys.deal, ...keys.occasion]
         .map((key) => tagIdByKey.get(key))
         .filter((id): id is string => Boolean(id))
       if (totalKeys(keys) === 0 || tagIds.length === 0) {

@@ -8,22 +8,14 @@ union all
 select 'tags', 'taxonomy group check exists',
   exists (select 1 from pg_constraint where conname = 'tags_taxonomy_group_check')
 union all
-select 'tags', 'all 30 taxonomy entries are present',
-  (select count(*) = 30 from public.tags where taxonomy_key is not null)
+select 'tags', 'all 28 taxonomy entries are present',
+  (select count(*) = 28 from public.tags where taxonomy_key is not null)
 union all
-select 'tags', 'each group is populated (12 food, 8 deal, 8 occasion, 2 price)',
+select 'tags', 'each group is populated (12 food, 8 deal, 8 occasion)',
   (select count(*) filter (where taxonomy_group = 'food') = 12
       and count(*) filter (where taxonomy_group = 'deal') = 8
       and count(*) filter (where taxonomy_group = 'occasion') = 8
-      and count(*) filter (where taxonomy_group = 'price') = 2
    from public.tags where taxonomy_key is not null)
-union all
-select 'tags', 'price bands are present and active',
-  (select count(*) = 2 from public.tags
-    where taxonomy_key in ('price-10-or-less', 'price-20-or-less') and taxonomy_group = 'price' and is_active is not false)
-union all
-select 'tags', 'taxonomy group check allows price',
-  coalesce((select pg_get_constraintdef(oid) like '%price%' from pg_constraint where conname = 'tags_taxonomy_group_check'), false)
 union all
 select 'tags', 'taxonomy keys are unique',
   exists (select 1 from pg_indexes where schemaname = 'public' and indexname = 'tags_taxonomy_key_idx')
@@ -64,26 +56,13 @@ select 'tasks', 'task kind allows classification_review',
     where conname = 'national_admin_tasks_kind_check'), false)
 union all
 select 'functions', 'all classification functions exist',
-  (select count(*) = 10 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  (select count(*) = 9 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.proname in (
       'national_queue_offer_classification', 'national_reserve_classification_budget',
       'national_authorize_classification_dispatch', 'national_claim_offer_classifications',
       'national_release_offer_classification', 'national_complete_offer_classification',
       'national_fail_offer_classification', 'national_set_admin_classification',
-      'national_enqueue_classification_backfill', 'national_reconcile_classification_queue'))
-union all
-select 'functions', 'completion refuses zero valid tags',
-  coalesce((select prosrc like '%no_valid_tags%' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname = 'public' and p.proname = 'national_complete_offer_classification'), false)
-union all
-select 'queue', 'no non-archived offer is missing a queue row (run after the first cron pass)',
-  not exists (select 1 from public.national_offers o
-    where coalesce(o.publication_status, 'draft') <> 'archived'
-      and not exists (select 1 from public.national_offer_classifications c where c.offer_id = o.id))
-union all
-select 'queue', 'no classified offer has zero tags',
-  not exists (select 1 from public.national_offer_classifications c
-    where c.status = 'classified' and not exists (select 1 from public.national_offer_tags t where t.offer_id = c.offer_id))
+      'national_enqueue_classification_backfill'))
 union all
 select 'functions', 'anon cannot execute classification functions',
   not has_function_privilege('anon', 'public.national_set_admin_classification(text, text, text[], boolean)', 'execute')
@@ -92,6 +71,4 @@ select 'functions', 'anon cannot execute classification functions',
 union all
 select 'functions', 'service_role can execute classification functions',
   has_function_privilege('service_role', 'public.national_claim_offer_classifications(text, integer, integer)', 'execute')
-  and has_function_privilege('service_role', 'public.national_set_admin_classification(text, text, text[], boolean)', 'execute')
-  and has_function_privilege('service_role', 'public.national_reconcile_classification_queue(integer)', 'execute')
-  and not has_function_privilege('anon', 'public.national_reconcile_classification_queue(integer)', 'execute');
+  and has_function_privilege('service_role', 'public.national_set_admin_classification(text, text, text[], boolean)', 'execute');

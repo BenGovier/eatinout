@@ -11,10 +11,6 @@
 --      spend counts against the same monthly budget as scanning. Existing extraction rows are unchanged.
 --   5. national_admin_tasks.kind gains 'classification_review' for offers that failed four times (one try plus
 --      three retries), shown in Needs attention.
---   6. Completion refuses a classification with zero valid tags (returns 'no_valid_tags' and stays pending), so the
---      worker records a failed attempt instead. national_reconcile_classification_queue queues any non-archived
---      offer that has no queue row; the cron worker calls it on every run.
---   7. The 'price' group (£10 or less, £20 or less) is assigned by rules from prices stated in the offer, never by AI.
 
 do $$
 begin
@@ -35,7 +31,7 @@ begin
   if not exists (select 1 from pg_constraint where conname = 'tags_taxonomy_group_check' and conrelid = 'public.tags'::regclass) then
     alter table public.tags add constraint tags_taxonomy_group_check
       check ((taxonomy_group is null and taxonomy_key is null)
-          or (taxonomy_group in ('food', 'deal', 'occasion', 'price') and taxonomy_key ~ '^[a-z0-9-]{2,40}$'));
+          or (taxonomy_group in ('food', 'deal', 'occasion') and taxonomy_key ~ '^[a-z0-9-]{2,40}$'));
   end if;
 end $$;
 
@@ -68,8 +64,7 @@ begin
       ('occasion', 'breakfast', 'Breakfast'), ('occasion', 'lunch', 'Lunch'), ('occasion', 'dinner', 'Dinner'),
       ('occasion', 'family', 'Family'), ('occasion', 'date-night', 'Date night'),
       ('occasion', 'takeaway-delivery', 'Takeaway & delivery'), ('occasion', 'weekday', 'Weekday'),
-      ('occasion', 'student', 'Student'),
-      ('price', 'price-10-or-less', '£10 or less'), ('price', 'price-20-or-less', '£20 or less')
+      ('occasion', 'student', 'Student')
     ) as t (grp, key, name)
   loop
     if exists (select 1 from public.tags where taxonomy_key = v_entry.key) then continue; end if;
@@ -361,7 +356,6 @@ set search_path = public, pg_temp
 as $$
 declare
   v_row public.national_offer_classifications%rowtype;
-  v_valid integer;
 begin
   select * into v_row from public.national_offer_classifications c where c.offer_id = p_offer_id for update;
   if not found then return 'not_found'; end if;
@@ -370,15 +364,10 @@ begin
     return 'lease_lost';
   end if;
 
-  -- Zero valid tags is never a success. Nothing changes; the worker records a failed attempt (retry, then review).
-  select count(*)::integer into v_valid from public.tags t
-  where t.id::text = any (coalesce(p_tag_ids, '{}')) and t.taxonomy_key is not null and t.is_active is not false;
-  if v_valid = 0 then return 'no_valid_tags'; end if;
-
   delete from public.national_offer_tags t where t.offer_id = p_offer_id and t.source = 'ai';
   insert into public.national_offer_tags (offer_id, tag_id, source)
   select p_offer_id, t.id, 'ai' from public.tags t
-  where t.id::text = any (coalesce(p_tag_ids, '{}')) and t.taxonomy_key is not null and t.is_active is not false
+  where t.id::text = any (coalesce(p_tag_ids, '{}')) and t.taxonomy_key is not null
   on conflict (offer_id, tag_id) do nothing;
 
   update public.national_offer_classifications c
@@ -518,27 +507,6 @@ begin
 end;
 $$;
 
-/** Queues non-archived offers that have no queue row (for example a swallowed trigger error). Idempotent. */
-create or replace function public.national_reconcile_classification_queue(p_limit integer)
-returns integer
-language plpgsql
-set search_path = public, pg_temp
-as $$
-declare
-  v_new integer;
-begin
-  insert into public.national_offer_classifications (offer_id)
-  select o.id from public.national_offers o
-  where coalesce(o.publication_status, 'draft') <> 'archived'
-    and not exists (select 1 from public.national_offer_classifications c where c.offer_id = o.id)
-  order by o.id
-  limit least(greatest(coalesce(p_limit, 1), 1), 1000)
-  on conflict (offer_id) do nothing;
-  get diagnostics v_new = row_count;
-  return v_new;
-end;
-$$;
-
 -- ------------------------------------------------------------------------------------------------ privileges
 
 alter table public.national_offer_tags enable row level security;
@@ -555,8 +523,6 @@ revoke all on function public.national_complete_offer_classification(text, text,
 revoke all on function public.national_fail_offer_classification(text, text, text) from public, anon, authenticated;
 revoke all on function public.national_set_admin_classification(text, text, text[], boolean) from public, anon, authenticated;
 revoke all on function public.national_enqueue_classification_backfill(text, integer) from public, anon, authenticated;
-revoke all on function public.national_reconcile_classification_queue(integer) from public, anon, authenticated;
-grant execute on function public.national_reconcile_classification_queue(integer) to service_role;
 grant execute on function public.national_reserve_classification_budget(text, text, integer, integer, integer) to service_role;
 grant execute on function public.national_authorize_classification_dispatch(uuid, text) to service_role;
 grant execute on function public.national_claim_offer_classifications(text, integer, integer) to service_role;

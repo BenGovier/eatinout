@@ -18,7 +18,6 @@ drop function if exists public.national_complete_offer_classification(text, text
 drop function if exists public.national_fail_offer_classification(text, text, text);
 drop function if exists public.national_set_admin_classification(text, text, text[], boolean);
 drop function if exists public.national_enqueue_classification_backfill(text, integer);
-drop function if exists public.national_reconcile_classification_queue(integer);
 
 drop table if exists public.national_offer_classifications;
 drop table if exists public.national_offer_tags;

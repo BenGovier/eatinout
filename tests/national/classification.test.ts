@@ -9,7 +9,6 @@ import {
   dealTypesFromText,
   mergeClassification,
   parseClassification,
-  priceBandsFromText,
 } from "@/lib/national/classification/classifier"
 import { TAXONOMY } from "@/lib/national/classification/taxonomy"
 
@@ -24,6 +23,9 @@ const prior = [
 const migration = read("migrations/20261216120000_national_offer_classification.sql")
 const rollback = read("scripts/20261216120000_national_offer_classification_rollback.sql")
 const verify = read("scripts/20261216120000_national_offer_classification_verify.sql")
+const amendment = read("migrations/20261217120000_national_classification_reconcile.sql")
+const amendmentRollback = read("scripts/20261217120000_national_classification_reconcile_rollback.sql")
+const amendmentVerify = read("scripts/20261217120000_national_classification_reconcile_verify.sql")
 
 // public.tags predates the repo's migrations; this mirrors its production shape, with existing local tags.
 const SEED = `
@@ -60,13 +62,15 @@ const claim = async (owner = "worker-0001") =>
   (await rows<{ claimed_offer_id: string }>(`select * from national_claim_offer_classifications($1, 10, 300)`, [owner])).map(
     (r) => r.claimed_offer_id,
   )
-const runVerify = async () => ((await pg.exec(verify)) as unknown as { rows: CheckRow[] }[]).flatMap((r) => r.rows)
+const runChecks = async (sql: string) => ((await pg.exec(sql)) as unknown as { rows: CheckRow[] }[]).flatMap((r) => r.rows)
+const runVerify = async () => [...(await runChecks(verify)), ...(await runChecks(amendmentVerify))]
 
 beforeEach(async () => {
   ;({ pg } = await createDatabase(SEED))
   for (const sql of prior) await pg.exec(sql)
   await pg.query(`insert into national_offers (id, brand_id, title, deal_label) values ('o-old', 'b1', 'Existing offer', '25% off')`)
   await pg.exec(migration)
+  await pg.exec(amendment)
 })
 
 describe("deal type rules", () => {
@@ -83,34 +87,9 @@ describe("deal type rules", () => {
   it("lets rules override the AI deal type but keeps AI food and occasion inference", () => {
     const input = classificationInput({ title: "50% off pizzas", deal_label: "" }, { name: "Pizza Place" })
     const merged = mergeClassification({ food: ["pizza", "italian"], deal: ["free-item"], occasion: ["family"] }, input)
-    expect(merged).toEqual({ food: ["pizza", "italian"], deal: ["percentage-off"], occasion: ["family"], price: [] })
+    expect(merged).toEqual({ food: ["pizza", "italian"], deal: ["percentage-off"], occasion: ["family"] })
     const vague = classificationInput({ title: "Exclusive member treat" }, { name: "Pizza Place" })
     expect(mergeClassification({ food: ["pizza"], deal: ["free-item"], occasion: [] }, vague).deal).toEqual(["free-item"])
-  })
-})
-
-describe("price bands", () => {
-  const bands = (title: string, extra: { description?: string; terms?: string } = {}) =>
-    priceBandsFromText(classificationInput({ title, deal_label: "", ...extra }, { name: "Place" }))
-
-  it("assigns bands only from prices stated in the offer", () => {
-    expect(bands("Burger and fries for £8.95")).toEqual(["price-10-or-less", "price-20-or-less"])
-    expect(bands("Two courses for £15")).toEqual(["price-20-or-less"])
-    expect(bands("Steak night £24.50")).toEqual([])
-    expect(bands("50% off all mains")).toEqual([])
-    expect(bands("Delicious burgers")).toEqual([])
-  })
-
-  it("divides multi-person deals per person", () => {
-    expect(bands("2 for £18 on pizzas")).toEqual(["price-10-or-less", "price-20-or-less"])
-    expect(bands("Dinner for two for £35")).toEqual(["price-20-or-less"])
-  })
-
-  it("accounts for minimum spend and unpriced required purchases", () => {
-    expect(bands("Pizza for £5", { terms: "Minimum spend £25 per person" })).toEqual([])
-    expect(bands("£5 off when you spend £25")).toEqual(["price-20-or-less"])
-    expect(bands("£5 off when you spend £30")).toEqual([])
-    expect(bands("Kids meal £1 with every adult main")).toEqual([])
   })
 })
 
@@ -302,6 +281,11 @@ describe("classification migration", () => {
     expect(installed.length).toBeGreaterThan(10)
     expect(installed.filter((row) => row.ok === false)).toEqual([])
 
+    await pg.exec(amendmentRollback)
+    const reverted = await one<{ fn: string | null }>(`select to_regprocedure('public.national_reconcile_classification_queue(integer)')::text as fn`)
+    expect(reverted).toEqual({ fn: null })
+    expect((await runChecks(verify)).filter((row) => row.ok === false)).toEqual([])
+
     const before = await one<{ n: number }>(`select count(*)::int as n from tags`)
     await pg.exec(rollback)
     const after = await one<{ local: number; reused: number }>(
@@ -313,6 +297,7 @@ describe("classification migration", () => {
     await pg.query(`insert into national_offers (id, brand_id, title) values ('o-after', 'b1', 'Still works')`)
 
     await pg.exec(migration)
+    await pg.exec(amendment)
     // o-after was inserted while the trigger was absent; the cron's reconcile step picks it up.
     expect((await one<{ n: number }>(`select national_reconcile_classification_queue(500) as n`))?.n).toBeGreaterThanOrEqual(1)
     expect((await runVerify()).filter((row) => row.ok === false)).toEqual([])
