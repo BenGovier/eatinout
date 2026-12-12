@@ -1,11 +1,11 @@
 import type { Metadata } from "next"
-import Image from "next/image"
-import Link from "next/link"
+import { cookies } from "next/headers"
 import { notFound } from "next/navigation"
-import { ArrowLeft, Store } from "lucide-react"
-import { getMerchantBySlug, MERCHANT_SLUG_PATTERN } from "@/lib/national/merchants"
-import { MerchantLogo } from "@/components/national/big-brand-merchant-card"
-import { MerchantOffers } from "@/components/national/merchant-offers"
+import jwt from "jsonwebtoken"
+import { getMerchantBySlug, listDiscoveryMerchants, MERCHANT_SLUG_PATTERN } from "@/lib/national/merchants"
+import type { DiscoveryMerchant } from "@/lib/national/discovery"
+import { displayCategories, recommendMerchants } from "@/lib/national/recommendations"
+import { MerchantDetail } from "@/components/national/merchant-detail"
 
 export const dynamic = "force-dynamic"
 
@@ -16,6 +16,28 @@ async function loadMerchant(slug: string) {
   const merchant = await getMerchantBySlug(slug)
   if (!merchant) notFound()
   return merchant
+}
+
+/** Recommendations are optional: a catalogue or classification failure never blocks the merchant's own offers. */
+async function loadCatalogue(): Promise<DiscoveryMerchant[]> {
+  try {
+    return await listDiscoveryMerchants()
+  } catch {
+    return []
+  }
+}
+
+/** Presentation only: picks the CTA wording. The claim API independently verifies the session on every request. */
+async function isSignedIn() {
+  const token = (await cookies()).get("auth_token")?.value
+  const secret = process.env.JWT_SECRET
+  if (!token || !secret) return false
+  try {
+    const payload = jwt.verify(token, secret)
+    return typeof payload === "object" && payload !== null && typeof (payload as { userId?: unknown }).userId === "string"
+  } catch {
+    return false
+  }
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -47,57 +69,17 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function MerchantPage({ params }: Props) {
   const { slug } = await params
-  const merchant = await loadMerchant(slug)
-  const count = merchant.offers.length
+  const [merchant, catalogue, signedIn] = await Promise.all([loadMerchant(slug), loadCatalogue(), isSignedIn()])
+  const ownOffers = catalogue.find((entry) => entry.id === merchant.id)?.offers ?? []
+  const categoriesByOffer = Object.fromEntries(ownOffers.map((offer) => [offer.id, displayCategories(offer.categories)]))
+  const recommendations = recommendMerchants(catalogue, merchant.id)
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-2xl bg-white pb-12">
-      <div className="relative aspect-[16/9] w-full bg-gray-100">
-        {merchant.main_image_url ? (
-          <Image
-            src={merchant.main_image_url}
-            alt=""
-            fill
-            priority
-            sizes="(max-width: 672px) 100vw, 672px"
-            className="object-cover"
-          />
-        ) : (
-          <div aria-hidden="true" className="flex h-full w-full items-center justify-center bg-[#DC3545]/5">
-            <Store className="h-10 w-10 text-[#DC3545]/40" />
-          </div>
-        )}
-        <Link
-          href="/restaurants#big-brands"
-          className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-white/95 px-3 py-1.5 text-sm font-semibold text-gray-900 shadow-sm"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          Big Brands
-        </Link>
-        <MerchantLogo name={merchant.name} src={merchant.logo_url} className="absolute -bottom-8 left-4 h-16 w-16 rounded-2xl" />
-      </div>
-
-      <header className="flex flex-col gap-2 px-4 pt-11">
-        <h1 className="text-balance text-2xl font-extrabold text-gray-900">{merchant.name}</h1>
-        <p className="text-sm font-semibold text-gray-600">
-          {count > 0 ? `${count} ${count === 1 ? "offer" : "offers"} available` : "No offers available right now"}
-          {" · Free account to claim"}
-        </p>
-        {merchant.description && <p className="text-pretty text-sm leading-relaxed text-gray-700">{merchant.description}</p>}
-      </header>
-
-      <section aria-labelledby="offers-heading" className="flex flex-col gap-3 px-4 pt-6">
-        <h2 id="offers-heading" className="text-lg font-extrabold text-gray-900">
-          Offers
-        </h2>
-        {count > 0 ? (
-          <MerchantOffers merchantSlug={merchant.slug} merchantName={merchant.name} offers={merchant.offers} />
-        ) : (
-          <p className="rounded-2xl border border-gray-100 bg-gray-50 p-4 text-sm text-gray-700">
-            {`${merchant.name} has no offers available right now. Check back soon.`}
-          </p>
-        )}
-      </section>
-    </main>
+    <MerchantDetail
+      merchant={merchant}
+      signedIn={signedIn}
+      categoriesByOffer={categoriesByOffer}
+      recommendations={recommendations}
+    />
   )
 }

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
-import { Check, ChevronDown, Copy, ExternalLink, Loader2 } from "lucide-react"
+import { ArrowRight, Check, ChevronDown, Clock, Copy, ExternalLink, Loader2, Lock } from "lucide-react"
 import type { PublicMerchantOffer } from "@/lib/national/merchants"
 import { trackBigBrandsEvent } from "@/lib/national/track-client"
 
@@ -16,8 +16,24 @@ type OfferState =
 
 const dateFormatter = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" })
 
+function normalise(value: string) {
+  return value.toLowerCase().replace(/[^a-z0-9%£]+/g, " ").trim()
+}
+
+/** True when the title already states the deal, so the price is shown once rather than twice. */
+function titleRepeatsDeal(title: string, dealLabel: string) {
+  const t = normalise(title)
+  const d = normalise(dealLabel)
+  return !d || t === d || t.includes(d) || d.includes(t)
+}
+
 function merchantPath(slug: string) {
   return `/big-brands/merchant/${encodeURIComponent(slug)}`
+}
+
+function joinHref(merchantSlug: string, offerId: string) {
+  const returnUrl = `${merchantPath(merchantSlug)}?offer=${encodeURIComponent(offerId)}&claim=1`
+  return `/join?plan=free&returnUrl=${encodeURIComponent(returnUrl)}`
 }
 
 function OfferReveal({ data }: { data: Revealed }) {
@@ -34,17 +50,20 @@ function OfferReveal({ data }: { data: Revealed }) {
   }
 
   return (
-    <div className="flex flex-col gap-2 rounded-xl border border-[#DC3545]/20 bg-[#DC3545]/5 p-3">
-      <p className="text-sm font-bold text-gray-900">Your offer is ready</p>
+    <div className="flex flex-col gap-3 rounded-md border border-[#176B4D]/20 bg-[#176B4D]/5 p-3">
+      <p className="flex items-center gap-1.5 text-sm font-semibold text-[#176B4D]">
+        <Check className="h-4 w-4" aria-hidden="true" />
+        Your offer is ready
+      </p>
       {data.voucher_code && (
         <div className="flex items-center gap-2">
-          <code className="flex-1 truncate rounded-lg border border-dashed border-[#DC3545]/40 bg-white px-3 py-2 font-mono text-base font-bold tracking-wide text-gray-900">
+          <code className="flex-1 truncate rounded-md border border-dashed border-gray-300 bg-white px-3 py-2 font-mono text-base font-bold tracking-wide text-[#20242B]">
             {data.voucher_code}
           </code>
           <button
             type="button"
             onClick={copy}
-            className="inline-flex items-center gap-1 rounded-lg bg-gray-900 px-3 py-2 text-sm font-semibold text-white"
+            className="inline-flex min-h-10 items-center gap-1 rounded-md bg-[#20242B] px-3 text-sm font-semibold text-white hover:bg-black"
           >
             {copied ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
             {copied ? "Copied" : "Copy"}
@@ -56,7 +75,7 @@ function OfferReveal({ data }: { data: Revealed }) {
           href={data.destination_url}
           target="_blank"
           rel="noopener noreferrer sponsored"
-          className="inline-flex items-center justify-center gap-1 rounded-full bg-[#DC3545] px-4 py-2.5 text-sm font-bold text-white"
+          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md bg-[#20242B] px-4 text-sm font-semibold text-white hover:bg-black"
         >
           {data.voucher_code ? "Go to website to use code" : "Go to website to use offer"}
           <ExternalLink className="h-4 w-4" aria-hidden="true" />
@@ -70,49 +89,78 @@ function OfferReveal({ data }: { data: Revealed }) {
 
 function OfferItem({
   offer,
+  categories,
   state,
   highlighted,
+  signedIn,
   onGetOffer,
 }: {
   offer: PublicMerchantOffer
+  categories: string[]
   state: OfferState
   highlighted: boolean
+  signedIn: boolean
   onGetOffer: (offerId: string) => void
 }) {
   const termsId = `terms-${offer.id}`
   const [termsOpen, setTermsOpen] = useState(false)
+  const showTitle = !titleRepeatsDeal(offer.title, offer.deal_label)
 
   return (
     <li
       id={`offer-${offer.id}`}
-      className={`flex scroll-mt-20 flex-col gap-3 rounded-2xl border bg-white p-4 shadow-sm ${
-        highlighted ? "border-[#DC3545]" : "border-gray-100"
+      className={`flex scroll-mt-20 flex-col gap-4 rounded-lg border bg-white p-4 sm:p-5 ${
+        highlighted ? "border-[#20242B] ring-1 ring-[#20242B]" : "border-gray-200/80"
       }`}
     >
-      <div className="flex flex-col gap-1">
-        <h3 className="text-pretty text-base font-extrabold text-gray-900">{offer.title}</h3>
-        {offer.deal_label !== offer.title && <p className="text-sm font-semibold text-[#DC3545]">{offer.deal_label}</p>}
-        {offer.description && <p className="text-pretty text-sm leading-relaxed text-gray-700">{offer.description}</p>}
+      <div className="flex flex-col gap-1.5">
+        <h3 className="text-pretty text-xl font-bold leading-tight tracking-tight text-[#176B4D] sm:text-2xl">
+          {showTitle ? offer.deal_label : offer.title}
+        </h3>
+        {showTitle && <p className="text-pretty text-base font-semibold text-[#20242B]">{offer.title}</p>}
+        {categories.length > 0 && (
+          <ul className="flex flex-wrap gap-1.5 pt-1" aria-label="Offer categories">
+            {categories.map((name) => (
+              <li key={name} className="rounded bg-[#F0F1F3] px-2 py-0.5 text-xs font-medium text-gray-700">
+                {name}
+              </li>
+            ))}
+          </ul>
+        )}
+        {offer.description && <p className="text-pretty pt-1 text-sm leading-relaxed text-gray-700">{offer.description}</p>}
         {offer.ends_at && (
-          <p className="text-xs font-semibold text-gray-600">{`Ends ${dateFormatter.format(new Date(offer.ends_at))}`}</p>
+          <p className="flex items-center gap-1.5 pt-0.5 text-xs font-medium text-gray-600">
+            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+            {`Ends ${dateFormatter.format(new Date(offer.ends_at))}`}
+          </p>
         )}
       </div>
 
       {state.status === "revealed" ? (
         <OfferReveal data={state.data} />
       ) : (
-        <button
-          type="button"
-          onClick={() => onGetOffer(offer.id)}
-          disabled={state.status === "claiming"}
-          className="inline-flex items-center justify-center gap-2 rounded-full bg-[#DC3545] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-70"
-        >
-          {state.status === "claiming" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-          Get offer
-        </button>
+        <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={() => onGetOffer(offer.id)}
+            disabled={state.status === "claiming"}
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-[#20242B] px-4 text-sm font-semibold text-white transition-colors hover:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#20242B] focus-visible:ring-offset-2 disabled:opacity-70"
+          >
+            {state.status === "claiming" ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              !signedIn && <Lock className="h-4 w-4" aria-hidden="true" />
+            )}
+            {signedIn ? "Get offer" : "Unlock offer"}
+            {signedIn && state.status !== "claiming" && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
+          </button>
+          {!signedIn && (
+            <p className="text-center text-xs font-medium text-gray-600">Free account. No card. No subscription.</p>
+          )}
+        </div>
       )}
       {state.status === "error" && (
-        <p role="alert" className="text-sm font-semibold text-[#DC3545]">
+        <p role="alert" className="text-sm font-semibold text-[#B42318]">
           {state.message}
         </p>
       )}
@@ -124,7 +172,7 @@ function OfferItem({
             aria-expanded={termsOpen}
             aria-controls={termsId}
             onClick={() => setTermsOpen((open) => !open)}
-            className="flex w-full items-center justify-between py-1 text-sm font-semibold text-gray-700"
+            className="flex min-h-9 w-full items-center justify-between text-sm font-medium text-gray-700 hover:text-[#20242B]"
           >
             Terms and conditions
             <ChevronDown className={`h-4 w-4 transition-transform ${termsOpen ? "rotate-180" : ""}`} aria-hidden="true" />
@@ -141,10 +189,15 @@ function OfferItem({
 export function MerchantOffers({
   merchantSlug,
   offers,
+  signedIn = false,
+  categoriesByOffer = {},
 }: {
   merchantSlug: string
   merchantName: string
   offers: PublicMerchantOffer[]
+  /** Only chooses the button wording and skips a claim request that would be refused; the claim API still checks sign-in. */
+  signedIn?: boolean
+  categoriesByOffer?: Record<string, string[]>
 }) {
   const router = useRouter()
   const [states, setStates] = useState<Record<string, OfferState>>({})
@@ -152,6 +205,14 @@ export function MerchantOffers({
   const autoClaimStarted = useRef(false)
 
   const setOfferState = (offerId: string, state: OfferState) => setStates((prev) => ({ ...prev, [offerId]: state }))
+
+  const startRegistration = useCallback(
+    (offerId: string) => {
+      trackBigBrandsEvent("registration_started", merchantSlug, offerId)
+      router.push(joinHref(merchantSlug, offerId))
+    },
+    [merchantSlug, router],
+  )
 
   const claim = useCallback(
     async (offerId: string, { fromReturn }: { fromReturn: boolean }) => {
@@ -165,9 +226,7 @@ export function MerchantOffers({
         if (res.status === 401) {
           setOfferState(offerId, { status: "idle" })
           if (fromReturn) return
-          trackBigBrandsEvent("registration_started", merchantSlug, offerId)
-          const returnUrl = `${merchantPath(merchantSlug)}?offer=${encodeURIComponent(offerId)}&claim=1`
-          router.push(`/join?plan=free&returnUrl=${encodeURIComponent(returnUrl)}`)
+          startRegistration(offerId)
           return
         }
         const body = (await res.json().catch(() => ({}))) as Revealed & { error?: string }
@@ -187,11 +246,16 @@ export function MerchantOffers({
         setOfferState(offerId, { status: "error", message: "We couldn't get this offer. Please try again." })
       }
     },
-    [merchantSlug, router],
+    [merchantSlug, startRegistration],
   )
 
   const handleGetOffer = (offerId: string) => {
     trackBigBrandsEvent("offer_click", merchantSlug, offerId)
+    if (!signedIn) {
+      setOfferState(offerId, { status: "claiming" })
+      startRegistration(offerId)
+      return
+    }
     void claim(offerId, { fromReturn: false })
   }
 
@@ -218,13 +282,15 @@ export function MerchantOffers({
   }, [claim, offers])
 
   return (
-    <ul className="flex flex-col gap-3">
+    <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2 lg:gap-4">
       {offers.map((offer) => (
         <OfferItem
           key={offer.id}
           offer={offer}
+          categories={categoriesByOffer[offer.id] ?? []}
           state={states[offer.id] ?? { status: "idle" }}
           highlighted={selectedOfferId === offer.id}
+          signedIn={signedIn}
           onGetOffer={handleGetOffer}
         />
       ))}
