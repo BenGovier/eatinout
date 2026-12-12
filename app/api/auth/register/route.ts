@@ -8,6 +8,8 @@ import dotenv from "dotenv";
 import Stripe from "stripe";
 import { buildMarketingConsentFields } from "@/lib/marketing-consent";
 import { MOBILE_NUMBER_ERROR, normalizeOptionalMobile } from "@/lib/mobile-number";
+import { CONSENT_COOKIE, hasAnalyticsConsent } from "@/lib/consent";
+import { VISITOR_COOKIE, recordVerifiedRegistration } from "@/lib/national/merchant-events";
 import {
   VerificationUnavailableError,
   consumeRegistrationPass,
@@ -295,6 +297,12 @@ export async function POST(req: NextRequest) {
         { status: 500 }
       );
     }
+
+    await recordVerifiedRegistration({
+      userId: user._id,
+      visitorId: req.cookies.get(VISITOR_COOKIE)?.value,
+      analyticsConsent: hasAnalyticsConsent(req.cookies.get(CONSENT_COOKIE)?.value),
+    });
 
     // Create a Stripe customer up-front so the checkout page can use
     // a SetupIntent/PaymentIntent immediately without an extra round trip.

@@ -23,6 +23,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
+import { SharingGrowth } from "@/components/admin/national/sharing-growth"
 
 type Bucket = "day" | "week" | "month"
 type RangeKey = "7" | "30" | "90" | "custom"
@@ -877,6 +878,8 @@ export default function NationalPerformancePage() {
           <RecentActivity activity={data.activity} onPageChange={setPage} isFetching={report.isFetching} />
         </div>
       )}
+
+      <SharingGrowth from={range.from} to={range.to} brandId={brandId === ALL_BRANDS ? null : brandId} />
     </div>
   )
 }

@@ -95,7 +95,26 @@ export default function PrivacyPage() {
           </section>
           <section>
             <strong className="mt-4 block">9. Cookies</strong>
-            Our website uses cookies to improve functionality and user experience. You may manage cookie preferences through your browser settings.
+            We use strictly necessary cookies to keep you signed in, keep the site secure and remember your cookie
+            choice. These are always on. With your permission we also use optional cookies:
+            <ul className="mt-2 list-disc pl-6">
+              <li>
+                <strong>Analytics</strong> (Google Tag Manager and Google Analytics, plus a first-party EatinOut visitor
+                cookie, <code>eo_vid</code>, kept for 30 days). These tell us how the site is used and let us credit a
+                shared offer link with a sign-up or offer claim made within 30 days of opening it. The most recent shared
+                link opened gets the credit.
+              </li>
+              <li>
+                <strong>Marketing</strong> (Meta Pixel). This measures our advertising.
+              </li>
+            </ul>
+            <p className="mt-2">
+              Optional cookies, and related browser storage, are only set after you accept them. Rejecting them is as
+              easy as accepting them, and the site works fully either way. Without analytics consent we still count
+              shares and visits anonymously, with no cookie or identifier. You can change your choice at any time using
+              &quot;Cookie settings&quot; at the bottom of any page. If you withdraw consent we remove the visitor
+              cookie, and no further activity is linked to it.
+            </p>
           </section>
           <section>
             <strong className="mt-4 block">10. Third-Party Links</strong>

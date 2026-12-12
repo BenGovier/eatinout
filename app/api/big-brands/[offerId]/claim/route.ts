@@ -8,7 +8,14 @@ import {
   isOfferLive,
   liveWindowFilter,
 } from "@/lib/national/public-offer-rules"
-import { recordMerchantEvent } from "@/lib/national/merchant-events"
+import { CONSENT_COOKIE, hasAnalyticsConsent } from "@/lib/consent"
+import {
+  VISITOR_COOKIE,
+  attributionMetadata,
+  cleanVisitorId,
+  recordMerchantEvent,
+  resolveShareAttribution,
+} from "@/lib/national/merchant-events"
 
 export const dynamic = "force-dynamic"
 
@@ -152,11 +159,17 @@ export async function POST(_request: Request, { params }: { params: Promise<{ of
       return respond(500, { error: "We couldn't complete your claim. Please try again." })
     }
 
+    const analyticsConsent = hasAnalyticsConsent(cookieStore.get(CONSENT_COOKIE)?.value)
+    const visitorId = analyticsConsent ? cleanVisitorId(cookieStore.get(VISITOR_COOKIE)?.value) : null
+    const attribution = await resolveShareAttribution({ userId: user.id, visitorId })
     await recordMerchantEvent({
       type: "offer_claim",
       brandId: brand.id,
       offerId: offer.id,
       userId: user.id,
+      visitorId,
+      shareChannel: attribution?.channel ?? null,
+      metadata: attributionMetadata(attribution),
     })
 
     return respond(200, {
