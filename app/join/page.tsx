@@ -8,6 +8,33 @@ import { SignedInNotice } from "@/components/auth/signed-in-notice"
 import type { MembershipPlan } from "@/components/auth/membership-selector"
 import { SOCIAL_SIGNUP_COOKIE, readSocialSignupToken } from "@/lib/social-signup"
 import { getSafeReturnUrl } from "@/lib/safe-return-url"
+import { FreeOfferOnboarding, type OnboardingOffer } from "@/components/auth/free-offer-onboarding"
+import { getMerchantBySlug } from "@/lib/national/merchants"
+
+const OFFER_RETURN_PATTERN = /^\/big-brands\/merchant\/([a-z0-9-]+)\?(?:[^#]*&)?offer=([^&#]+)/
+
+/** The offer-led journey only runs for a live offer; anything else keeps the standard join form. */
+async function resolveOnboardingOffer(returnUrl: string): Promise<OnboardingOffer | null> {
+  const match = OFFER_RETURN_PATTERN.exec(returnUrl)
+  if (!match) return null
+  let offerId: string
+  try {
+    offerId = decodeURIComponent(match[2])
+  } catch {
+    return null
+  }
+  const merchant = await getMerchantBySlug(match[1]).catch(() => null)
+  const offer = merchant?.offers.find((candidate) => candidate.id === offerId)
+  if (!merchant || !offer) return null
+  return {
+    merchantName: merchant.name,
+    merchantSlug: merchant.slug,
+    merchantLogoUrl: merchant.logo_url,
+    offerId: offer.id,
+    offerTitle: offer.title,
+    dealLabel: offer.deal_label,
+  }
+}
 
 export const metadata: Metadata = {
   title: "Join EatinOut | Create your account",
@@ -67,6 +94,16 @@ export default async function JoinPage({ searchParams }: JoinPageProps) {
     return (
       <main className="min-h-screen bg-[#FBF5EF]">
         <SignedInNotice email={signedInEmail} returnUrl={returnUrl} />
+      </main>
+    )
+  }
+
+  const initialPlan = parsePlan(firstValue(params.plan))
+  const onboardingOffer = initialPlan === "free" && !prefill ? await resolveOnboardingOffer(returnUrl) : null
+  if (onboardingOffer) {
+    return (
+      <main>
+        <FreeOfferOnboarding offer={onboardingOffer} returnUrl={returnUrl} />
       </main>
     )
   }
@@ -157,7 +194,7 @@ export default async function JoinPage({ searchParams }: JoinPageProps) {
         <JoinForm
           returnUrl={returnUrl}
           explicitReturnUrl={explicitReturnUrl}
-          initialPlan={parsePlan(firstValue(params.plan))}
+          initialPlan={initialPlan}
           priceId={priceId}
           socialPrefill={
             prefill
