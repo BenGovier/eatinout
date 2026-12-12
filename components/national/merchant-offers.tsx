@@ -114,8 +114,8 @@ function OfferItem({
   return (
     <li
       id={`offer-${offer.id}`}
-      className={`flex scroll-mt-20 flex-col gap-4 rounded-lg border bg-white p-4 sm:p-5 ${
-        highlighted ? "border-[#20242B] ring-1 ring-[#20242B]" : "border-gray-200/80"
+      className={`flex scroll-mt-20 flex-col gap-3 rounded-lg border bg-white p-4 sm:p-5 ${
+        highlighted ? "border-[#176B4D]/40" : "border-gray-200/80"
       }`}
     >
       <div className="flex flex-col gap-1.5">
