@@ -1,7 +1,9 @@
 import type { Metadata } from "next"
-import { cookies } from "next/headers"
+import { cookies, headers } from "next/headers"
 import { notFound } from "next/navigation"
 import jwt from "jsonwebtoken"
+import { offerHeadline, offerPath, offerShareDescription } from "@/lib/national/offer-share"
+import { OFFER_ID_PATTERN } from "@/lib/national/public-offer-rules"
 import { getMerchantBySlug, listDiscoveryMerchants, MERCHANT_SLUG_PATTERN } from "@/lib/national/merchants"
 import type { DiscoveryMerchant } from "@/lib/national/discovery"
 import { displayCategories, recommendMerchants } from "@/lib/national/recommendations"
@@ -9,7 +11,10 @@ import { MerchantDetail } from "@/components/national/merchant-detail"
 
 export const dynamic = "force-dynamic"
 
-type Props = { params: Promise<{ slug: string }> }
+type Props = {
+  params: Promise<{ slug: string }>
+  searchParams: Promise<{ offer?: string | string[] }>
+}
 
 async function loadMerchant(slug: string) {
   if (!MERCHANT_SLUG_PATTERN.test(slug)) notFound()
@@ -40,11 +45,51 @@ async function isSignedIn() {
   }
 }
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
+function requestedOfferId(value: string | string[] | undefined) {
+  return typeof value === "string" && OFFER_ID_PATTERN.test(value) ? value : null
+}
+
+async function requestOrigin() {
+  const h = await headers()
+  const host = h.get("x-forwarded-host") ?? h.get("host")
+  if (!host) return null
+  const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https")
+  return `${proto}://${host}`
+}
+
+export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
   const { slug } = await params
   if (!MERCHANT_SLUG_PATTERN.test(slug)) return {}
   const merchant = await getMerchantBySlug(slug).catch(() => null)
   if (!merchant) return { title: "Big Brands | Eatinout" }
+
+  const offerId = requestedOfferId((await searchParams).offer)
+  const offer = offerId ? merchant.offers.find((entry) => entry.id === offerId) : undefined
+  const image = merchant.main_image_url ?? merchant.logo_url
+  if (offer) {
+    const title = `${offerHeadline(merchant.name, offer)} | EatinOut`
+    const description = offerShareDescription(merchant.name, offer)
+    const origin = await requestOrigin()
+    return {
+      title,
+      description,
+      alternates: { canonical: `/big-brands/merchant/${merchant.slug}` },
+      openGraph: {
+        title,
+        description,
+        type: "website",
+        siteName: "EatinOut",
+        ...(origin ? { url: `${origin}${offerPath(merchant.slug, offer.id)}` } : {}),
+        ...(image ? { images: [{ url: image, alt: `${merchant.name} on EatinOut` }] } : {}),
+      },
+      twitter: {
+        card: image ? "summary_large_image" : "summary",
+        title,
+        description,
+        ...(image ? { images: [image] } : {}),
+      },
+    }
+  }
 
   const count = merchant.offers.length
   const title = `${merchant.name} offers | Eatinout`
@@ -67,9 +112,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   }
 }
 
-export default async function MerchantPage({ params }: Props) {
-  const { slug } = await params
+export default async function MerchantPage({ params, searchParams }: Props) {
+  const [{ slug }, query] = await Promise.all([params, searchParams])
   const [merchant, catalogue, signedIn] = await Promise.all([loadMerchant(slug), loadCatalogue(), isSignedIn()])
+  const offerId = requestedOfferId(query.offer)
+  const requestedOfferEnded = offerId !== null && !merchant.offers.some((offer) => offer.id === offerId)
   const ownOffers = catalogue.find((entry) => entry.id === merchant.id)?.offers ?? []
   const categoriesByOffer = Object.fromEntries(ownOffers.map((offer) => [offer.id, displayCategories(offer.categories)]))
   const recommendations = recommendMerchants(catalogue, merchant.id)
@@ -80,6 +127,7 @@ export default async function MerchantPage({ params }: Props) {
       signedIn={signedIn}
       categoriesByOffer={categoriesByOffer}
       recommendations={recommendations}
+      requestedOfferEnded={requestedOfferEnded}
     />
   )
 }

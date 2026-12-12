@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { ArrowRight, Check, ChevronDown, Clock, Copy, ExternalLink, Loader2, Lock } from "lucide-react"
 import type { PublicMerchantOffer } from "@/lib/national/merchants"
 import { trackBigBrandsEvent } from "@/lib/national/track-client"
+import { OfferShare } from "@/components/national/offer-share"
 
 type Revealed = { redemption_method: string; destination_url?: string; voucher_code?: string }
 
@@ -88,6 +89,8 @@ function OfferReveal({ data }: { data: Revealed }) {
 }
 
 function OfferItem({
+  merchantSlug,
+  merchantName,
   offer,
   categories,
   state,
@@ -95,6 +98,8 @@ function OfferItem({
   signedIn,
   onGetOffer,
 }: {
+  merchantSlug: string
+  merchantName: string
   offer: PublicMerchantOffer
   categories: string[]
   state: OfferState
@@ -165,6 +170,8 @@ function OfferItem({
         </p>
       )}
 
+      <OfferShare merchantSlug={merchantSlug} merchantName={merchantName} offer={offer} />
+
       {offer.terms && (
         <div className="border-t border-gray-100 pt-2">
           <button
@@ -188,6 +195,7 @@ function OfferItem({
 
 export function MerchantOffers({
   merchantSlug,
+  merchantName,
   offers,
   signedIn = false,
   categoriesByOffer = {},
@@ -286,6 +294,8 @@ export function MerchantOffers({
       {offers.map((offer) => (
         <OfferItem
           key={offer.id}
+          merchantSlug={merchantSlug}
+          merchantName={merchantName}
           offer={offer}
           categories={categoriesByOffer[offer.id] ?? []}
           state={states[offer.id] ?? { status: "idle" }}

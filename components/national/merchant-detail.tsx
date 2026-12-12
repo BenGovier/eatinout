@@ -1,9 +1,10 @@
 import Image from "next/image"
 import Link from "next/link"
-import { ArrowLeft, Check, Store } from "lucide-react"
+import { ArrowLeft, ArrowRight, Check, Clock, Store } from "lucide-react"
 import type { PublicMerchant, PublicMerchantSummary } from "@/lib/national/merchants"
 import { BigBrandMerchantCard, MerchantLogo } from "@/components/national/big-brand-merchant-card"
 import { MerchantOffers } from "@/components/national/merchant-offers"
+import { SharedVisitTracker } from "@/components/national/shared-visit-tracker"
 
 function SectionHeading({ id, title, children }: { id: string; title: string; children?: React.ReactNode }) {
   return (
@@ -22,11 +23,14 @@ export function MerchantDetail({
   signedIn,
   categoriesByOffer,
   recommendations,
+  requestedOfferEnded = false,
 }: {
   merchant: PublicMerchant
   signedIn: boolean
   categoriesByOffer: Record<string, string[]>
   recommendations: PublicMerchantSummary[]
+  /** A shared or bookmarked ?offer= link points at an offer that is no longer live. */
+  requestedOfferEnded?: boolean
 }) {
   const count = merchant.offers.length
 
@@ -83,8 +87,34 @@ export function MerchantDetail({
           </p>
         </header>
 
+        <SharedVisitTracker merchantSlug={merchant.slug} liveOfferIds={merchant.offers.map((offer) => offer.id)} />
+
         <section aria-labelledby="offers-heading" className="flex flex-col gap-4 px-4 pt-8 sm:px-0">
           <SectionHeading id="offers-heading" title="Offers" />
+          {requestedOfferEnded && (
+            <div role="status" className="flex items-start gap-3 rounded-lg border border-[#20242B]/15 bg-white p-4">
+              <Clock className="mt-0.5 h-5 w-5 shrink-0 text-[#176B4D]" aria-hidden="true" />
+              <div className="flex flex-col gap-1">
+                <p className="text-base font-bold text-[#20242B]">This offer has ended</p>
+                <p className="text-pretty text-sm leading-relaxed text-gray-700">
+                  {count > 0
+                    ? `The offer you were sent is no longer available, but ${merchant.name} has ${count} other live ${count === 1 ? "offer" : "offers"} below.`
+                    : recommendations.length > 0
+                      ? `The offer you were sent is no longer available. Here are other big chain offers you can unlock free.`
+                      : `The offer you were sent is no longer available.`}
+                </p>
+                {count === 0 && (
+                  <Link
+                    href={recommendations.length > 0 ? "#recommendations-heading" : "/restaurants#big-brands"}
+                    className="inline-flex min-h-9 items-center gap-1 self-start text-sm font-semibold text-[#176B4D] underline-offset-4 hover:underline"
+                  >
+                    {recommendations.length > 0 ? "See live offers" : "Browse big chain offers"}
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </Link>
+                )}
+              </div>
+            </div>
+          )}
           {count > 0 ? (
             <MerchantOffers
               merchantSlug={merchant.slug}
