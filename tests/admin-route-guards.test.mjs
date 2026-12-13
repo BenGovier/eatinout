@@ -8,6 +8,8 @@ register("./helpers/route-loader-hooks.mjs", import.meta.url)
 const { default: jwt } = await import("jsonwebtoken")
 const { NextRequest } = await import("next/server.js")
 const { dbAccess } = await import("./helpers/supabase-admin-stub.mjs")
+const { useLegacyAdmins } = await import("./helpers/legacy-guard-deps.mjs")
+useLegacyAdmins()
 
 const SECRET = process.env.JWT_SECRET
 

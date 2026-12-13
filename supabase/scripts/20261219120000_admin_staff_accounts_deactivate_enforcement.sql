@@ -14,6 +14,18 @@ update public.admin_staff
 set status = 'active', suspended_at = null, suspended_by = null
 where is_shared_account and status = 'suspended';
 
+-- Put back the shared account's original password (retired by activate_enforcement).
+do $$
+begin
+  if to_regclass('public.admin_shared_account_retirement') is not null then
+    update public.users u
+    set password_hash = r.previous_password_hash
+    from public.admin_shared_account_retirement r
+    where r.user_id = u.id;
+    drop table public.admin_shared_account_retirement;
+  end if;
+end $$;
+
 insert into public.admin_activity_log (actor_email, module, action, details)
 values (current_user, 'team', 'security.enforcement.deactivate', '{}'::jsonb);
 

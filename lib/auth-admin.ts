@@ -24,6 +24,7 @@ export async function verifyAdminToken(req: CookieReader): Promise<AdminAuthResu
   try {
     const result = await resolveStaffRequest(req)
     if (!result.ok) {
+      if (result.code === "not_configured") console.error("Admin auth unavailable: JWT_SECRET is not configured")
       if (result.code === "unavailable") console.error("Admin auth unavailable")
       return { success: false, message: result.status === 403 && result.code !== "not_admin" ? "Unauthorized - Not an admin" : result.message }
     }

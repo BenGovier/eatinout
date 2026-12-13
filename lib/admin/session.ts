@@ -39,6 +39,7 @@ export type ResolveFailureCode =
   | "not_approved"
   | "suspended"
   | "not_admin_token"
+  | "not_configured"
 
 export type ResolveResult =
   | { ok: true; identity: StaffIdentity }
@@ -59,8 +60,10 @@ const FAILURES: Record<ResolveFailureCode, { status: 401 | 403 | 503; message: s
   no_token: { status: 401, message: "Unauthorized - No token" },
   invalid_token: { status: 401, message: "Unauthorized - Invalid token" },
   not_admin: { status: 403, message: "Unauthorized - Not an admin" },
-  // A valid sign-in with no admin claim (a customer): treated as not signed in to the admin area.
-  not_admin_token: { status: 401, message: "Unauthorized - Not an admin" },
+  // A valid sign-in with no admin claim (a customer). 403 is the existing admin API contract.
+  not_admin_token: { status: 403, message: "Unauthorized - Not an admin" },
+  // JWT_SECRET missing: the existing contract is 401. Database outages stay 503 ("unavailable").
+  not_configured: { status: 401, message: "Unauthorized - Authentication unavailable" },
   sign_in_again: { status: 401, message: "Please sign in again with your email code" },
   session_ended: { status: 401, message: "Your session has ended. Please sign in again" },
   not_approved: { status: 403, message: "Your staff access has not been approved yet" },
@@ -77,7 +80,7 @@ export function failure(code: ResolveFailureCode): Extract<ResolveResult, { ok: 
  */
 export async function resolveStaffToken(token: string | undefined, deps: GuardDeps): Promise<ResolveResult> {
   const secret = getJwtSecret()
-  if (!secret) return failure("unavailable")
+  if (!secret) return failure("not_configured")
   if (!token) return failure("no_token")
 
   let decoded: string | JwtPayload

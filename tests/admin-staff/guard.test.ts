@@ -130,10 +130,14 @@ describe("staff token resolution", () => {
     expect(await resolveStaffToken(staffToken(), deps(override))).toMatchObject({ ok: false, code })
   })
 
-  it("answers 401 to customers and never reaches the database", async () => {
+  it("answers 403 to customers and never reaches the database", async () => {
     const getUser = vi.fn()
     const customer = jwt.sign({ userId: "c1", role: "user" }, SECRET)
-    expect(await resolveStaffToken(customer, { ...deps(), getUser })).toMatchObject({ ok: false, status: 401 })
+    expect(await resolveStaffToken(customer, { ...deps(), getUser })).toMatchObject({
+      ok: false,
+      status: 403,
+      code: "not_admin_token",
+    })
     expect(getUser).not.toHaveBeenCalled()
   })
 

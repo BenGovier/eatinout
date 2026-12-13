@@ -5,6 +5,10 @@
 --     proves the mailbox was verified and the sign-in works end to end.
 -- Then, in one transaction: records activation, suspends admin@eatout.com and revokes all its sessions.
 -- The app rejects any remaining shared-account cookie as soon as enforcement is recorded.
+-- Production still runs the older login, which ignores admin_staff and checks only users.password_hash.
+-- So this script also replaces the shared account's password_hash with a hash of a random value nobody
+-- knows. Both deployments then reject its password. The old hash is kept in an RLS-locked table so
+-- deactivation can restore it.
 -- Undo: 20261219120000_admin_staff_accounts_deactivate_enforcement.sql
 
 begin;
@@ -40,7 +44,32 @@ begin
   if missing is not null then
     raise exception 'Not activated. Still needs Super Admin access and a completed emailed-code sign-in: %', missing;
   end if;
+
+  if to_regprocedure('extensions.crypt(text,text)') is null
+     or to_regprocedure('extensions.gen_salt(text,integer)') is null
+     or to_regprocedure('extensions.gen_random_bytes(integer)') is null then
+    raise exception 'pgcrypto not found in the extensions schema. Nothing changed.';
+  end if;
 end $$;
+
+create table if not exists public.admin_shared_account_retirement (
+  user_id                text primary key references public.users (id) on delete cascade,
+  previous_password_hash text,
+  retired_at             timestamptz not null default now()
+);
+alter table public.admin_shared_account_retirement enable row level security;
+revoke all on public.admin_shared_account_retirement from anon, authenticated;
+
+insert into public.admin_shared_account_retirement (user_id, previous_password_hash)
+select u.id, u.password_hash
+from public.users u join public.admin_staff s on s.user_id = u.id
+where s.is_shared_account
+on conflict (user_id) do nothing;
+
+update public.users u
+set password_hash = extensions.crypt(encode(extensions.gen_random_bytes(32), 'hex'), extensions.gen_salt('bf', 10))
+from public.admin_staff s
+where s.user_id = u.id and s.is_shared_account;
 
 update public.admin_security_settings
 set enforcement_activated_at = now(),
@@ -62,10 +91,11 @@ insert into public.admin_activity_log (actor_email, module, action, details)
 values (current_user, 'team', 'security.enforcement.activate',
         jsonb_build_object('named_super_admins', jsonb_build_array('ben@eatinout.com', 'dina@eatinout.com')));
 
--- Confirmation: two active Super Admins, shared account suspended with zero live sessions.
+-- Confirmation: two active Super Admins, shared account suspended with zero live sessions and a retired password.
 select u.email, s.role_key, s.status, s.is_shared_account,
        (select count(*) from public.admin_sessions a
-         where a.user_id = s.user_id and a.revoked_at is null and a.expires_at > now()) as live_sessions
+         where a.user_id = s.user_id and a.revoked_at is null and a.expires_at > now()) as live_sessions,
+       exists (select 1 from public.admin_shared_account_retirement r where r.user_id = s.user_id) as password_retired
 from public.admin_staff s join public.users u on u.id = s.user_id
 where s.role_key = 'super_admin'
 order by s.is_shared_account, u.email;

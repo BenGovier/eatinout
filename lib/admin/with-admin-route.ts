@@ -41,7 +41,9 @@ export function withAdminRoute<Req extends AnyRequest, Ctx>(
     if (!result.ok) {
       if (!supportApi) return failureResponse(result)
       if (result.status === 503) return supportError("auth_unavailable", 503)
-      return supportError(result.status === 401 ? "unauthorized" : "forbidden", result.status)
+      // Support has always answered customers (non-admin tokens) with 401, unlike other admin APIs.
+      if (result.status === 401 || result.code === "not_admin_token") return supportError("unauthorized", 401)
+      return supportError("forbidden", result.status)
     }
     const identity = result.identity
 

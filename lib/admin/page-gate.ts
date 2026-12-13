@@ -42,11 +42,11 @@ export async function gateStaffPage(target: PolicyTarget): Promise<PageGateResul
   const result = await resolveStaffPage()
 
   if (!result.ok) {
-    if (result.status === 401) redirect("/sign-in?next=/admin")
+    if (result.status === 401 && result.code !== "not_configured") redirect("/sign-in?next=/admin")
     if (result.code === "not_admin" || result.code === "not_admin_token") redirect("/")
     return {
       status: "blocked",
-      title: result.code === "unavailable" ? "Admin is temporarily unavailable" : "Access not available",
+      title: result.code === "unavailable" || result.code === "not_configured" ? "Admin is temporarily unavailable" : "Access not available",
       message: result.message,
     }
   }
