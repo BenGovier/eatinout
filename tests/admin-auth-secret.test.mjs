@@ -14,6 +14,7 @@ const { dbAccess } = await import("./helpers/supabase-admin-stub.mjs")
 const { verifyAdminToken, ADMIN_AUTH_UNAVAILABLE_MESSAGE } = await import("../lib/auth-admin.ts")
 const carousels = await import("../app/api/admin/carousels/route.ts")
 const bulkDelete = await import("../app/api/admin/new-tags/bulk-delete/route.ts")
+const restaurantsByOwner = await import("../app/api/admin/restaurants/restaurants-by-owner/route.ts")
 
 const adminPayload = { userId: "admin-1", role: "admin" }
 const requestWith = (token, method = "GET", path = "/api/admin/carousels") =>
@@ -75,6 +76,22 @@ for (const config of MISSING_CONFIGURATIONS) {
       const postRes = await bulkDelete.POST(requestWith(token, "POST", "/api/admin/new-tags/bulk-delete"))
       assert.equal(postRes.status, 401)
       assert.equal((await postRes.json()).success, false)
+
+      assert.equal(dbAccess.count, before, "database was accessed while JWT_SECRET was missing")
+    })
+
+    test("restaurants-by-owner returns 401 for legacy and configured admin tokens without touching the database", async () => {
+      const path = "/api/admin/restaurants/restaurants-by-owner?id=owner-1"
+      const legacy = jwt.sign(adminPayload, LEGACY_FALLBACK_SECRET, { expiresIn: "1h" })
+      const configured = jwt.sign(adminPayload, CONFIGURED_SECRET, { expiresIn: "1h" })
+      config.apply()
+      const before = dbAccess.count
+
+      for (const token of [legacy, configured]) {
+        const res = await restaurantsByOwner.GET(requestWith(token, "GET", path))
+        assert.equal(res.status, 401)
+        assert.equal((await res.json()).success, false)
+      }
 
       assert.equal(dbAccess.count, before, "database was accessed while JWT_SECRET was missing")
     })

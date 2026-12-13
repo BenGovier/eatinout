@@ -20,6 +20,12 @@ const ENDPOINTS = [
   { file: "app/api/admin/new-tags/assign/route.ts", path: "/api/admin/new-tags/assign", methods: ["POST", "DELETE"] },
   { file: "app/api/admin/new-tags/bulk-delete/route.ts", path: "/api/admin/new-tags/bulk-delete", methods: ["POST"] },
   { file: "app/api/admin/new-tags/offers/route.ts", path: "/api/admin/new-tags/offers", methods: ["GET"] },
+  {
+    file: "app/api/admin/restaurants/restaurants-by-owner/route.ts",
+    path: "/api/admin/restaurants/restaurants-by-owner",
+    methods: ["GET"],
+    query: "id=owner-1",
+  },
 ]
 
 const sign = (payload, options = { expiresIn: "1h" }) => jwt.sign(payload, SECRET, options)
@@ -34,11 +40,11 @@ const DENIED = [
   { name: "token without a role", token: sign({ userId: "u4" }), status: 403 },
 ]
 
-function buildRequest(method, path, token) {
+function buildRequest(method, path, token, query = "restaurantId=r1&tagId=t1") {
   const headers = { "content-type": "application/json" }
   if (token) headers.cookie = `auth_token=${token}`
   const hasBody = method !== "GET"
-  return new NextRequest(`http://localhost${path}?restaurantId=r1&tagId=t1`, {
+  return new NextRequest(`http://localhost${path}?${query}`, {
     method,
     headers,
     body: hasBody
@@ -51,7 +57,7 @@ function buildRequest(method, path, token) {
 const routeContext = () => ({ params: Object.assign(Promise.resolve({ id: "test-id" }), { id: "test-id" }) })
 
 async function call(endpoint, mod, method, token) {
-  const request = buildRequest(method, endpoint.path, token)
+  const request = buildRequest(method, endpoint.path, token, endpoint.query)
   return endpoint.dynamic ? mod[method](request, routeContext()) : mod[method](request)
 }
 
@@ -89,3 +95,41 @@ for (const endpoint of ENDPOINTS) {
     }
   })
 }
+
+describe("restaurants-by-owner keeps its existing behaviour for administrators", () => {
+  const PATH = "/api/admin/restaurants/restaurants-by-owner"
+  let mod
+  before(async () => {
+    mod = await import("../app/api/admin/restaurants/restaurants-by-owner/route.ts")
+  })
+
+  test("returns 400 Missing owner ID without querying when id is absent", async () => {
+    const before = dbAccess.count
+    const res = await mod.GET(buildRequest("GET", PATH, sign({ userId: "admin-1", role: "admin" }), ""))
+    assert.equal(res.status, 400)
+    assert.deepEqual(await res.json(), { message: "Missing owner ID" })
+    assert.equal(dbAccess.count, before)
+  })
+
+  test("returns the existing 500 shape when the database fails", async () => {
+    const originalError = console.error
+    console.error = () => {}
+    try {
+      const res = await mod.GET(buildRequest("GET", PATH, sign({ userId: "admin-1", role: "admin" }), "id=owner-1"))
+      assert.equal(res.status, 500)
+      const body = await res.json()
+      assert.equal(body.message, "Internal server error")
+      assert.equal(typeof body.error, "string")
+    } finally {
+      console.error = originalError
+    }
+  })
+
+  test("rejects a token signed with the old hard-coded fallback secret", async () => {
+    const before = dbAccess.count
+    const legacy = jwt.sign({ userId: "admin-1", role: "admin" }, "your-secret-key", { expiresIn: "1h" })
+    const res = await mod.GET(buildRequest("GET", PATH, legacy, "id=owner-1"))
+    assert.equal(res.status, 401)
+    assert.equal(dbAccess.count, before)
+  })
+})
