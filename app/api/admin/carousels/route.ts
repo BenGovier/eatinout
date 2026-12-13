@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getStorageUrl } from "@/lib/storage-url";
+import { requireAdminResponse } from "@/lib/admin-route-guard";
 
 // carousel with its areas and restaurants (name + images) in one query, like the old populate
 const CAROUSEL_SELECT =
@@ -94,6 +95,8 @@ async function countCarousels(apply?: (q: any) => any): Promise<number> {
 }
 
 export async function GET(req: NextRequest) {
+  const denied = await requireAdminResponse(req);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search") || "";
@@ -170,6 +173,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const denied = await requireAdminResponse(req);
+  if (denied) return denied;
   try {
     const body = await req.json();
     const {

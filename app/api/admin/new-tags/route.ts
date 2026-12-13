@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { requireAdminResponse } from "@/lib/admin-route-guard";
 
 const newId = () => randomBytes(12).toString("hex");
 
@@ -41,6 +42,8 @@ async function fetchAll(build: (from: number, to: number) => PromiseLike<any>): 
 }
 
 export async function GET(req: NextRequest) {
+  const denied = await requireAdminResponse(req);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(req.url);
 
@@ -254,6 +257,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const denied = await requireAdminResponse(req);
+  if (denied) return denied;
   try {
     const body = await req.json();
     const { name } = body;

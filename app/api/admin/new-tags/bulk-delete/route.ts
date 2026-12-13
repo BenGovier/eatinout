@@ -1,7 +1,10 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { requireAdminResponse } from "@/lib/admin-route-guard";
 
 export async function POST(req: NextRequest) {
+  const denied = await requireAdminResponse(req);
+  if (denied) return denied;
   try {
     const { ids } = await req.json();
 

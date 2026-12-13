@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { requireAdminResponse } from "@/lib/admin-route-guard";
 
 async function fetchAll(build: (from: number, to: number) => PromiseLike<any>): Promise<any[]> {
   const out: any[] = [];
@@ -14,6 +15,8 @@ async function fetchAll(build: (from: number, to: number) => PromiseLike<any>): 
 }
 
 export async function GET(req: NextRequest) {
+  const denied = await requireAdminResponse(req);
+  if (denied) return denied;
   try {
     const { searchParams } = new URL(req.url);
     const restaurantId = searchParams.get("restaurantId");

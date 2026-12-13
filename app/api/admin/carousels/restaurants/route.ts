@@ -1,9 +1,12 @@
 // app/api/admin/carousels/restaurants/route.ts
-import { NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getStorageUrl } from "@/lib/storage-url";
+import { requireAdminResponse } from "@/lib/admin-route-guard";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const denied = await requireAdminResponse(req);
+  if (denied) return denied;
   try {
     const { data: restaurantRows, error: restaurantsError } = await supabaseAdmin
       .from("restaurants")
