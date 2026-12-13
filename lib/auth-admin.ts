@@ -2,10 +2,24 @@ import jwt from "jsonwebtoken"
 import dotenv from "dotenv"
 
 dotenv.config()
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key"
+
+export const ADMIN_AUTH_UNAVAILABLE_MESSAGE = "Unauthorized - Admin authentication unavailable"
+
+// Read on every call so a missing secret can never be replaced by a hard-coded default.
+function getJwtSecret() {
+  const secret = process.env.JWT_SECRET
+  if (typeof secret !== "string" || secret.trim() === "") return null
+  return secret
+}
 
 export async function verifyAdminToken(req) {
   try {
+    const jwtSecret = getJwtSecret()
+    if (!jwtSecret) {
+      console.error("JWT_SECRET is not configured; denying all admin requests")
+      return { success: false, message: ADMIN_AUTH_UNAVAILABLE_MESSAGE }
+    }
+
     // Get the token from the cookies
     const token = req.cookies.get("auth_token")?.value
 
@@ -15,7 +29,7 @@ export async function verifyAdminToken(req) {
 
     // Verify the token
     try {
-      const decoded = jwt.verify(token, JWT_SECRET)
+      const decoded = jwt.verify(token, jwtSecret, { algorithms: ["HS256"] })
 
       // Check if user is an admin
       if (decoded.role !== "admin") {
