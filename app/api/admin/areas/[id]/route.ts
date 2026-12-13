@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // app/api/admin/areas/[id]/route.ts
 import { NextResponse } from "next/server"
 import supabaseAdmin from "@/lib/supabase/admin"
@@ -7,7 +8,7 @@ import { verifyAdminToken } from "@/lib/auth-admin"
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (m) => "\\" + m)
 
 // Update an area
-export async function PUT(req : any, { params } : any) {
+async function PUT_handler(req : any, { params } : any) {
   try {
     // Verify admin authentication
     const adminCheck = await verifyAdminToken(req)
@@ -98,7 +99,7 @@ export async function PUT(req : any, { params } : any) {
 }
 
 // Delete an area
-export async function DELETE(req : any, { params } : any) {
+async function DELETE_handler(req : any, { params } : any) {
   try {
     // Verify admin authentication
     const adminCheck = await verifyAdminToken(req)
@@ -156,3 +157,6 @@ export async function DELETE(req : any, { params } : any) {
     )
   }
 }
+
+export const PUT = withAdminRoute(PUT_handler)
+export const DELETE = withAdminRoute(DELETE_handler)

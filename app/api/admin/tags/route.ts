@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -34,7 +35,7 @@ async function fetchAll(build: (from: number, to: number) => PromiseLike<any>): 
 // ───────────────────────────────────────────────
 // GET    /api/admin/tags     ← list all tags
 // ───────────────────────────────────────────────
-export async function GET(_req: NextRequest) {
+async function GET_handler(_req: NextRequest) {
   try {
     // 1. Fetch all tags sorted by name
     const { data: tags, error: tagsErr } = await supabaseAdmin
@@ -102,7 +103,7 @@ export async function GET(_req: NextRequest) {
 // ───────────────────────────────────────────────
 // POST   /api/admin/tags     ← create tag + optional restaurants
 // ───────────────────────────────────────────────
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   try {
     const body = await req.json();
     const {
@@ -214,7 +215,7 @@ export async function POST(req: NextRequest) {
 // ───────────────────────────────────────────────
 // PUT    /api/admin/tags?id=xxx   ← update tag
 // ───────────────────────────────────────────────
-export async function PUT(req: NextRequest) {
+async function PUT_handler(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");
@@ -343,7 +344,7 @@ export async function PUT(req: NextRequest) {
 // ───────────────────────────────────────────────
 // DELETE /api/admin/tags?id=xxx
 // ───────────────────────────────────────────────
-export async function DELETE(req: NextRequest) {
+async function DELETE_handler(req: NextRequest) {
   try {
     const adminCheck = await verifyAdminToken(req);
     if (!adminCheck.success) return unauthorized();
@@ -387,3 +388,8 @@ export async function DELETE(req: NextRequest) {
     );
   }
 }
+
+export const GET = withAdminRoute(GET_handler)
+export const POST = withAdminRoute(POST_handler)
+export const PUT = withAdminRoute(PUT_handler)
+export const DELETE = withAdminRoute(DELETE_handler)

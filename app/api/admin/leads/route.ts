@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import { type NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { verifyAdminToken } from "@/lib/auth-admin";
@@ -17,7 +18,7 @@ function toLegacyLead(r: any) {
   };
 }
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   try {
     const adminCheck = await verifyAdminToken(req);
     if (!adminCheck.success) {
@@ -73,3 +74,5 @@ export async function GET(req: NextRequest) {
     );
   }
 }
+
+export const GET = withAdminRoute(GET_handler)

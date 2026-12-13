@@ -8,6 +8,7 @@ import {
   ReceiptText,
   ScanSearch,
   Shapes,
+  ShieldCheck,
   SlidersHorizontal,
   Store,
   Tag,
@@ -75,6 +76,10 @@ export const adminNavGroups: AdminNavGroup[] = [
       { title: "Vouchers", href: "/admin/vouchers", icon: Ticket },
       { title: "Redeemed Offers", href: "/admin/redeemed-offer", icon: ReceiptText },
     ],
+  },
+  {
+    label: "Administration",
+    items: [{ title: "Team & Permissions", href: "/admin/team", icon: ShieldCheck }],
   },
 ]
 

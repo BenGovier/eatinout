@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import { randomUUID } from "node:crypto"
 import { NextResponse, type NextRequest } from "next/server"
 import supabaseAdmin from "@/lib/supabase/admin"
@@ -95,7 +96,7 @@ async function audit(entry: {
   return !error
 }
 
-export async function GET(req: NextRequest, { params }: RouteContext) {
+async function GET_handler(req: NextRequest, { params }: RouteContext) {
   try {
     const auth = await authorise(req, params)
     if ("response" in auth) return auth.response
@@ -109,7 +110,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
 }
 
 /** Uploads a cropped main image. It is locked, so automation never replaces it. */
-export async function POST(req: NextRequest, { params }: RouteContext) {
+async function POST_handler(req: NextRequest, { params }: RouteContext) {
   try {
     const auth = await authorise(req, params)
     if ("response" in auth) return auth.response
@@ -220,7 +221,7 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
 }
 
 /** Removes the manual image and hands the main image back to automatic selection. */
-export async function DELETE(req: NextRequest, { params }: RouteContext) {
+async function DELETE_handler(req: NextRequest, { params }: RouteContext) {
   try {
     const auth = await authorise(req, params)
     if ("response" in auth) return auth.response
@@ -275,3 +276,7 @@ export async function DELETE(req: NextRequest, { params }: RouteContext) {
     return json({ success: false, message: "An error occurred while restoring automatic selection." }, 500)
   }
 }
+
+export const GET = withAdminRoute(GET_handler)
+export const POST = withAdminRoute(POST_handler)
+export const DELETE = withAdminRoute(DELETE_handler)

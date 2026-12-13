@@ -8,6 +8,9 @@ import { render } from "@react-email/render";
 import RestaurantRegistrationEmail from "@/utils/email-templates/RestaurantRegistrationEmail";
 import sendEmail from "@/lib/sendEmail";
 import { RateLimiterMemory } from "rate-limiter-flexible";
+import { getStaffRow, hashIp, isStaffSchemaReady } from "@/lib/admin/db";
+import { StaffLoginError, maskEmail, startStaffChallenge } from "@/lib/admin/login-code";
+import { STAFF_MFA_COOKIE, signMfaToken, staffCookieOptions } from "@/lib/admin/session";
 dotenv.config();
 
 const JWT_SECRET = process.env.JWT_SECRET as string;
@@ -208,6 +211,63 @@ export async function POST(req: any) {
     }
 
     console.log(`Password verified for user: ${email}`);
+
+    // Staff accounts: a correct password only starts sign-in. The admin session is issued after the
+    // emailed code is verified at /api/auth/staff/verify-code.
+    if (user.role === "admin" && !user.is_deleted) {
+      let staffReady: boolean;
+      try {
+        staffReady = await isStaffSchemaReady();
+      } catch {
+        return NextResponse.json({ message: "Staff sign-in is temporarily unavailable." }, { status: 503 });
+      }
+      if (staffReady) {
+        const staff = await getStaffRow(String(user.id));
+        if (!staff) {
+          return NextResponse.json(
+            { message: "Your staff access hasn't been approved yet. Ask a Super Admin to invite you.", code: "not_approved" },
+            { status: 403 }
+          );
+        }
+        if (staff.status !== "active") {
+          return NextResponse.json(
+            { message: "Your staff access has been suspended. Contact a Super Admin.", code: "suspended" },
+            { status: 403 }
+          );
+        }
+        try {
+          const challengeId = await startStaffChallenge(
+            {
+              id: String(user.id),
+              email: user.email,
+              role: user.role,
+              is_deleted: user.is_deleted,
+              first_name: user.first_name,
+              last_name: user.last_name,
+            },
+            hashIp(ip)
+          );
+          const response = NextResponse.json({
+            message: "Enter the code we emailed you",
+            mfaRequired: true,
+            email: maskEmail(String(user.email)),
+          });
+          response.cookies.set({
+            name: STAFF_MFA_COOKIE,
+            value: signMfaToken(String(user.id), challengeId),
+            ...staffCookieOptions(10 * 60),
+          });
+          // A password alone never leaves an older admin token behind.
+          response.cookies.set({ name: "auth_token", value: "", path: "/", maxAge: 0 });
+          return response;
+        } catch (error) {
+          if (error instanceof StaffLoginError) {
+            return NextResponse.json({ message: error.message, code: error.code }, { status: error.status });
+          }
+          throw error;
+        }
+      }
+    }
 
     // For restaurant users, check if their restaurant is approved
     let restaurantId = null;

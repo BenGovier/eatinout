@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // api/admin/users/route.ts
 import { NextResponse } from "next/server"
 import { NextRequest } from "next/server"
@@ -15,7 +16,7 @@ function buildIlikeValue(term: string) {
   return `"%${quoted}%"`
 }
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   try {
     // Verify admin authentication
     const adminCheck = await verifyAdminToken(req)
@@ -244,3 +245,5 @@ async function getGlobalUserStats() {
     adminUsers
   }
 }
+
+export const GET = withAdminRoute(GET_handler)

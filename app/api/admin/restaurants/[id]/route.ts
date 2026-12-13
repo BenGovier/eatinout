@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // app/api/admin/restaurants/[id]/route.ts
 import { NextResponse } from "next/server"
 import { NextRequest } from "next/server"
@@ -195,7 +196,7 @@ const dbCheck = (res: { error: any }) => {
   if (res.error) throw new Error(res.error.message)
 }
 
-export async function GET(
+async function GET_handler(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
@@ -329,7 +330,7 @@ export async function GET(
   }
 }
 
-export async function PUT(
+async function PUT_handler(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
@@ -495,7 +496,7 @@ export async function PUT(
 }
 
 
-export async function DELETE(
+async function DELETE_handler(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
@@ -547,3 +548,7 @@ export async function DELETE(
     );
   }
 }
+
+export const GET = withAdminRoute(GET_handler)
+export const PUT = withAdminRoute(PUT_handler)
+export const DELETE = withAdminRoute(DELETE_handler)

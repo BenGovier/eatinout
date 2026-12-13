@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // app/api/admin/areas/route.ts
 import { NextResponse } from "next/server"
 import { NextRequest } from "next/server"
@@ -14,7 +15,7 @@ const countOf = async (query: PromiseLike<{ count: number | null; error: any }>)
   return count ?? 0
 }
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   try {
     // Verify admin authentication
     const adminCheck = await verifyAdminToken(req)
@@ -180,7 +181,7 @@ async function getGlobalAreaStats() {
 }
 
 // Existing POST method remains unchanged
-export async function POST(req: any) {
+async function POST_handler(req: any) {
   try {
     // Verify admin authentication
     const adminCheck = await verifyAdminToken(req)
@@ -253,3 +254,6 @@ export async function POST(req: any) {
     )
   }
 }
+
+export const GET = withAdminRoute(GET_handler)
+export const POST = withAdminRoute(POST_handler)

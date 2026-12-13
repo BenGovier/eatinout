@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import { NextResponse, type NextRequest } from "next/server"
 import supabaseAdmin from "@/lib/supabase/admin"
 import { verifyAdminToken } from "@/lib/auth-admin"
@@ -248,7 +249,7 @@ async function loadActivity(filters: Filters, brandOfferIds: string[] | null) {
   return { page: filters.page, pageSize: PAGE_SIZE, total, totalPages, items }
 }
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const admin = await verifyAdminToken(req)
   if (!admin.success) return adminFailureResponse(admin.message)
 
@@ -322,3 +323,5 @@ export async function GET(req: NextRequest) {
     return unavailable()
   }
 }
+
+export const GET = withAdminRoute(GET_handler)

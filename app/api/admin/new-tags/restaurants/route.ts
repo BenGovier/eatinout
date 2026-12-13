@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import { NextResponse } from "next/server";
 import { NextRequest } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -36,7 +37,7 @@ async function getGlobalRestaurantStats() {
   };
 }
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   try {
     const adminCheck = await verifyAdminToken(req);
     if (!adminCheck.success) {
@@ -311,3 +312,5 @@ export async function GET(req: NextRequest) {
     );
   }
 }
+
+export const GET = withAdminRoute(GET_handler)

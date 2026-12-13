@@ -9,6 +9,8 @@ import type { PGlite } from "@electric-sql/pglite"
 // -> draft approval -> publication readiness checks -> published offer.
 // Providers are mocked at module level; nothing leaves the process.
 
+// Staff permission checks are covered by tests/admin-staff; these tests exercise the handlers behind them.
+vi.mock("@/lib/admin/with-admin-route", () => ({ withAdminRoute: (handler: unknown) => handler }))
 vi.mock("@/lib/auth-admin", () => ({
   verifyAdminToken: vi.fn(async (req: NextRequest) =>
     req.headers.get("x-test-role") === "admin" ? { success: true, userId: "admin-1" } : { success: false, message: "Unauthorized" },

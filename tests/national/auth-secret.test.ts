@@ -3,6 +3,8 @@ import { join } from "node:path"
 import jwt from "jsonwebtoken"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { getJwtSecret, verifyAdminToken } from "@/lib/auth-admin"
+import { setGuardDepsForTesting } from "@/lib/admin/guard"
+import { adminUser, guardDepsFromUsers } from "../helpers/guard-deps"
 
 const ROOT = join(__dirname, "..", "..")
 const OLD_FALLBACK = "your-secret-key"
@@ -10,7 +12,8 @@ const REAL_SECRET = "a-real-test-secret-of-sufficient-length"
 
 /** Every route whose JWT secret fallback was removed in Stage 1, plus the admin helper. */
 const CHANGED_FILES = [
-  "lib/auth-admin.ts",
+  // The secret reader moved from lib/auth-admin.ts, which now re-exports it.
+  "lib/admin/session.ts",
   "app/api/auth/check-auth/route.ts",
   "app/api/auth/check-session/route.ts",
   "app/api/auth/login/route.ts",
@@ -76,6 +79,7 @@ describe("verifyAdminToken", () => {
   const original = process.env.JWT_SECRET
 
   beforeEach(() => {
+    setGuardDepsForTesting(guardDepsFromUsers(() => [adminUser("42"), adminUser("admin-1"), adminUser("a")]))
     vi.spyOn(console, "error").mockImplementation(() => {})
   })
 
@@ -83,6 +87,7 @@ describe("verifyAdminToken", () => {
     if (original === undefined) delete process.env.JWT_SECRET
     else process.env.JWT_SECRET = original
     vi.restoreAllMocks()
+    setGuardDepsForTesting(null)
   })
 
   it("fails closed when JWT_SECRET is missing", async () => {

@@ -1,9 +1,10 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // api/admin/users/[id]/subscription/route.ts
 import { NextResponse } from "next/server"
 import supabaseAdmin from "@/lib/supabase/admin"
 import { verifyAdminToken } from "@/lib/auth-admin"
 
-export async function PUT(req, { params }) {
+async function PUT_handler(req, { params }) {
   try {
     // Verify admin authentication
     const adminCheck = await verifyAdminToken(req)
@@ -61,3 +62,5 @@ export async function PUT(req, { params }) {
     )
   }
 }
+
+export const PUT = withAdminRoute(PUT_handler)

@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import { type NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -41,7 +42,7 @@ async function fetchAll(build: (from: number, to: number) => PromiseLike<any>): 
   return out;
 }
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const denied = await requireAdminResponse(req);
   if (denied) return denied;
   try {
@@ -256,7 +257,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const denied = await requireAdminResponse(req);
   if (denied) return denied;
   try {
@@ -347,3 +348,6 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+export const GET = withAdminRoute(GET_handler)
+export const POST = withAdminRoute(POST_handler)

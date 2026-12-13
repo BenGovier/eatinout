@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import { randomUUID } from "node:crypto"
 import { NextResponse, type NextRequest } from "next/server"
 import supabaseAdmin from "@/lib/supabase/admin"
@@ -50,7 +51,7 @@ async function removeUploadedFile(bucket: string, path: string) {
   if (error) console.error(`Failed to remove orphaned national brand logo ${path}:`, error)
 }
 
-export async function POST(req: NextRequest, { params }: RouteContext) {
+async function POST_handler(req: NextRequest, { params }: RouteContext) {
   try {
     const adminCheck = await verifyAdminToken(req)
     if (!adminCheck.success || !adminCheck.userId) return adminFailureResponse(adminCheck.message)
@@ -181,3 +182,5 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
     return json({ success: false, message: "An error occurred while uploading the logo." }, 500)
   }
 }
+
+export const POST = withAdminRoute(POST_handler)

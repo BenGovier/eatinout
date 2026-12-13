@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // app/api/admin/restaurants/[id]/pin/route.ts
 import { NextResponse } from "next/server";
 import supabaseAdmin from "@/lib/supabase/admin";
@@ -81,7 +82,7 @@ const getRestaurantDocById = async (id: string) => {
   return data ? mapRestaurantDoc(data) : null
 }
 
-export async function PUT(
+async function PUT_handler(
   req: Request,
   { params }: { params: { id: string } }
 ) {
@@ -258,3 +259,5 @@ export async function PUT(
     );
   }
 }
+
+export const PUT = withAdminRoute(PUT_handler)

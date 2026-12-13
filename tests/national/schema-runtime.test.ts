@@ -7,6 +7,8 @@ import { createDatabase, harness, type SupabaseLike } from "./support/pg-harness
 // create (PGlite, real SQL). An invalid column, filter, embed, write key or RPC argument surfaces as a
 // database error and fails here, instead of being absorbed by a permissive mock.
 
+// Staff permission checks are covered by tests/admin-staff; these tests exercise the handlers behind them.
+vi.mock("@/lib/admin/with-admin-route", () => ({ withAdminRoute: (handler: unknown) => handler }))
 vi.mock("@/lib/auth-admin", () => ({
   verifyAdminToken: vi.fn(async () => ({ success: true, userId: "admin-1" })),
 }))

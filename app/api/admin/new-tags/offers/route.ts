@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import { type NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { requireAdminResponse } from "@/lib/admin-route-guard";
@@ -14,7 +15,7 @@ async function fetchAll(build: (from: number, to: number) => PromiseLike<any>): 
   return out;
 }
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const denied = await requireAdminResponse(req);
   if (denied) return denied;
   try {
@@ -71,3 +72,5 @@ export async function GET(req: NextRequest) {
     );
   }
 }
+
+export const GET = withAdminRoute(GET_handler)

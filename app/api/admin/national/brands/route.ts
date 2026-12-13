@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import { NextResponse, type NextRequest } from "next/server"
 import supabaseAdmin from "@/lib/supabase/admin"
 import { verifyAdminToken } from "@/lib/auth-admin"
@@ -140,7 +141,7 @@ async function createWebsiteSource(brandId: string, websiteUrl: string | null, a
   return { created: true, id: String(data.id) }
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   try {
     const adminCheck = await verifyAdminToken(req)
     if (!adminCheck.success || !adminCheck.userId) {
@@ -249,7 +250,7 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   try {
     const adminCheck = await verifyAdminToken(req)
     if (!adminCheck.success) {
@@ -272,3 +273,6 @@ export async function GET(req: NextRequest) {
     return json({ success: false, message: "An error occurred" }, 500)
   }
 }
+
+export const POST = withAdminRoute(POST_handler)
+export const GET = withAdminRoute(GET_handler)

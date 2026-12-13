@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import type { NextRequest } from "next/server"
 import { sendViaResend } from "@/lib/mail/resend"
 import { assertConversationId, getConversationDetail } from "@/lib/support/conversations"
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic"
 
 type Context = { params: Promise<{ id: string }> }
 
-export async function POST(req: NextRequest, { params }: Context) {
+async function POST_handler(req: NextRequest, { params }: Context) {
   const { id } = await params
   return withSupportAdmin(
     req,
@@ -29,3 +30,5 @@ export async function POST(req: NextRequest, { params }: Context) {
     { mutation: true },
   )
 }
+
+export const POST = withAdminRoute(POST_handler)

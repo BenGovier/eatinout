@@ -26,6 +26,8 @@ import {
 import { setSupportStoreForTesting } from "@/lib/support/store"
 import { SQL_LINK_METHODS, SQL_NOTE_PATTERN, createFakeStore, makeUser } from "./fake-store"
 import { TEST_ENV } from "./helpers"
+import { setGuardDepsForTesting } from "@/lib/admin/guard"
+import { guardDepsFromUsers } from "../helpers/guard-deps"
 
 vi.hoisted(() => {
   process.env.JWT_SECRET = "test-jwt-secret-for-unit-tests"
@@ -41,6 +43,7 @@ let admin: SupportAdmin
 beforeEach(() => {
   for (const [name, value] of Object.entries(TEST_ENV)) vi.stubEnv(name, value)
   fake = createFakeStore()
+  setGuardDepsForTesting(guardDepsFromUsers(() => fake.users))
   setSupportStoreForTesting(fake.store)
   const adminUser = makeUser()
   fake.users.push(adminUser)
@@ -48,6 +51,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  setGuardDepsForTesting(null)
   setSupportStoreForTesting(null)
   vi.unstubAllEnvs()
 })

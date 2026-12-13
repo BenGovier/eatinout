@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // api/admin/sync-offer-status/route.ts
 import { NextResponse } from "next/server";
 import { NextRequest } from "next/server";
@@ -38,7 +39,7 @@ async function updateOfferStatus(ids: string[], status: string) {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const adminCheck = await verifyAdminToken(req);
   if (!adminCheck.success) {
     return NextResponse.json({ success: false, message: adminCheck.message }, { status: 401 });
@@ -83,3 +84,5 @@ export async function POST(req: NextRequest) {
     activated: toActivate.length,
   });
 }
+
+export const POST = withAdminRoute(POST_handler)

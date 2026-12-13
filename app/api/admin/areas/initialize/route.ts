@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // app/api/admin/areas/initialize/route.ts
 import { NextResponse } from "next/server"
 import supabaseAdmin from "@/lib/supabase/admin"
@@ -5,7 +6,7 @@ import { randomBytes } from "crypto"
 import { verifyAdminToken } from "@/lib/auth-admin"
 
 // Initialize areas with default values
-export async function POST(req) {
+async function POST_handler(req) {
   try {
     // Verify admin authentication
     const adminCheck = await verifyAdminToken(req)
@@ -67,3 +68,5 @@ export async function POST(req) {
     )
   }
 }
+
+export const POST = withAdminRoute(POST_handler)

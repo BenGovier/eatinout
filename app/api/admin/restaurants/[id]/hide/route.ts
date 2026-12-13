@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // app/api/admin/restaurants/[id]/hide/route.ts
 import { NextResponse } from "next/server"
 import { NextRequest } from "next/server"
@@ -82,7 +83,7 @@ const getRestaurantDocById = async (id: string) => {
   return data ? mapRestaurantDoc(data) : null
 }
 
-export async function PUT(
+async function PUT_handler(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
@@ -139,3 +140,5 @@ export async function PUT(
     )
   }
 }
+
+export const PUT = withAdminRoute(PUT_handler)

@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // app/api/admin/carousels/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
@@ -94,7 +95,7 @@ async function countCarousels(apply?: (q: any) => any): Promise<number> {
   return count || 0;
 }
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const denied = await requireAdminResponse(req);
   if (denied) return denied;
   try {
@@ -172,7 +173,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const denied = await requireAdminResponse(req);
   if (denied) return denied;
   try {
@@ -262,3 +263,6 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+export const GET = withAdminRoute(GET_handler)
+export const POST = withAdminRoute(POST_handler)

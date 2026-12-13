@@ -15,6 +15,7 @@ import { checkFirstLoginOnDevice } from "@/lib/deviceLogin";
 import { useAuth } from "@/context/auth-context";
 import { Spinner } from "@/components/ui/spinner";
 import { getSafeReturnUrl } from "@/lib/safe-return-url";
+import { StaffCodeStep } from "@/components/auth/staff-code-step";
 
 export default function SignInPage() {
   const { setAuthState } = useAuth();
@@ -36,6 +37,7 @@ export default function SignInPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [pendingApproval, setPendingApproval] = useState(false);
+  const [staffCodeEmail, setStaffCodeEmail] = useState<string | null>(null);
   const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
   const [isPending, setIsPending] = useState(true);
 
@@ -221,7 +223,24 @@ export default function SignInPage() {
         return;
       }
 
-      console.log(`Login successful, role: ${data.role}`);
+      if (data.mfaRequired) {
+        setPassword("");
+        setStaffCodeEmail(data.email || "your email");
+        return;
+      }
+
+      completeLogin(data);
+    } catch (err: any) {
+      console.error("Login error:", err);
+      setError("Network error. Please try again.");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const completeLogin = (data: any) => {
+    {
+      setStaffCodeEmail(null);
       setMessage("Login successful! Redirecting...");
       // ✅ Update global auth context
       // setAuthState(data, data?.role === "user" && data.subscriptionStatus !== "inactive");
@@ -278,11 +297,6 @@ export default function SignInPage() {
       } else if (data.role === "user") {
         router.push("/restaurants");
       }
-    } catch (err: any) {
-      console.error("Login error:", err);
-      setError("Network error. Please try again.");
-    } finally {
-      setIsLoading(false);
     }
   };
   // const handleLogin = async (e: any) => {
@@ -524,6 +538,17 @@ export default function SignInPage() {
             {error && <p className="text-primary text-sm">{error}</p>}
             {message && <p className="text-foreground text-sm font-medium">{message}</p>}
 
+            {staffCodeEmail ? (
+              <StaffCodeStep
+                maskedEmail={staffCodeEmail}
+                onVerified={completeLogin}
+                onCancel={() => {
+                  setStaffCodeEmail(null);
+                  setError("");
+                  setMessage("");
+                }}
+              />
+            ) : (
             <form onSubmit={handleLogin} className="space-y-4">
               <Input
                 id="email"
@@ -596,6 +621,7 @@ export default function SignInPage() {
                 )}
               </Button>
             </form>
+            )}
           </div>
 
           {/* New user card */}

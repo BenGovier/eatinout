@@ -8,6 +8,8 @@ import { createDatabase, harness, type SupabaseLike } from "./support/pg-harness
 // Manual approval of an undated automated candidate (e.g. "£12 Festive Lunch"), on every migration including
 // 20261211120000_national_approval_optional_dates.sql. Real handlers and SQL; only admin auth is replaced.
 
+// Staff permission checks are covered by tests/admin-staff; these tests exercise the handlers behind them.
+vi.mock("@/lib/admin/with-admin-route", () => ({ withAdminRoute: (handler: unknown) => handler }))
 vi.mock("@/lib/auth-admin", () => ({
   verifyAdminToken: vi.fn(async (req: NextRequest) =>
     req.headers.get("x-test-role") === "admin" ? { success: true, userId: "admin-1" } : { success: false, message: "Unauthorized" },

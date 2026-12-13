@@ -9,6 +9,8 @@ import { setSupportStoreForTesting } from "@/lib/support/store"
 import type { AttachmentRow } from "@/lib/support/types"
 import { createFakeStore, makeUser } from "./fake-store"
 import { createResend, receivedEvent, signWebhook, TEST_ENV } from "./helpers"
+import { setGuardDepsForTesting } from "@/lib/admin/guard"
+import { guardDepsFromUsers } from "../helpers/guard-deps"
 
 // Hoisted above the imports: lib/auth-admin reads JWT_SECRET when it is first imported.
 vi.hoisted(() => {
@@ -40,6 +42,7 @@ let fake: ReturnType<typeof createFakeStore>
 beforeEach(() => {
   for (const [name, value] of Object.entries(TEST_ENV)) vi.stubEnv(name, value)
   fake = createFakeStore()
+  setGuardDepsForTesting(guardDepsFromUsers(() => fake.users))
   setSupportStoreForTesting(fake.store)
   sendViaResend.mockClear()
   getResendClient.mockClear()
@@ -48,6 +51,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  setGuardDepsForTesting(null)
   setSupportStoreForTesting(null)
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()

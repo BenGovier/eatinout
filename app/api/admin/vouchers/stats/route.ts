@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // app/api/admin/vouchers/stats/route.ts
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -30,7 +31,7 @@ async function countFullyUsed(): Promise<number> {
   return n;
 }
 
-export async function GET(req: Request) {
+async function GET_handler(req: Request) {
   try {
     const adminCheck = await verifyAdminToken(req);
     if (!adminCheck.success) {
@@ -78,3 +79,5 @@ export async function GET(req: Request) {
     );
   }
 }
+
+export const GET = withAdminRoute(GET_handler)

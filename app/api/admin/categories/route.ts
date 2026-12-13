@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import { randomBytes } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -54,7 +55,7 @@ async function countRestaurantsForCategory(categoryId: string): Promise<number> 
 }
 
 // GET categories with pagination and filtering
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   try {
     // Verify admin authentication
     // const adminCheck = await verifyAdminToken(req)
@@ -208,7 +209,7 @@ async function getGlobalCategoryStats() {
 }
 
 // POST new category
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   try {
     // Verify admin authentication
     const adminCheck = await verifyAdminToken(req)
@@ -275,7 +276,7 @@ export async function POST(req: NextRequest) {
 }
 
 // PUT update category
-export async function PUT(req: NextRequest) {
+async function PUT_handler(req: NextRequest) {
   try {
     // Verify admin authentication
     const adminCheck = await verifyAdminToken(req)
@@ -373,7 +374,7 @@ export async function PUT(req: NextRequest) {
 }
 
 // DELETE category
-export async function DELETE(req: NextRequest) {
+async function DELETE_handler(req: NextRequest) {
   try {
     // Verify admin authentication
     const adminCheck = await verifyAdminToken(req)
@@ -436,3 +437,8 @@ export async function DELETE(req: NextRequest) {
     );
   }
 }
+
+export const GET = withAdminRoute(GET_handler)
+export const POST = withAdminRoute(POST_handler)
+export const PUT = withAdminRoute(PUT_handler)
+export const DELETE = withAdminRoute(DELETE_handler)

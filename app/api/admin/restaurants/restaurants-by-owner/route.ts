@@ -1,10 +1,11 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // /app/api/admin/restaurants-by-owner/route.ts
 
 import { NextRequest, NextResponse } from "next/server";
 import supabaseAdmin from "@/lib/supabase/admin";
 import { requireAdminResponse } from "@/lib/admin-route-guard";
 
-export async function GET(request: NextRequest) {
+async function GET_handler(request: NextRequest) {
   const denied = await requireAdminResponse(request);
   if (denied) return denied;
 
@@ -33,3 +34,5 @@ export async function GET(request: NextRequest) {
     );
   }
 }
+
+export const GET = withAdminRoute(GET_handler)

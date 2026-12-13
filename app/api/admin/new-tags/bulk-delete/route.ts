@@ -1,8 +1,9 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import { type NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { requireAdminResponse } from "@/lib/admin-route-guard";
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const denied = await requireAdminResponse(req);
   if (denied) return denied;
   try {
@@ -42,3 +43,5 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+export const POST = withAdminRoute(POST_handler)

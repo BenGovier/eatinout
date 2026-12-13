@@ -36,6 +36,15 @@ export async function POST() {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
+    // Staff sessions are fixed at 12 hours and bound to a server-side session; never re-mint them here.
+    if (user.role === "admin") {
+      return NextResponse.json({
+        success: true,
+        subscriptionStatus: user.subscription_status,
+        isTrialing: user.is_trialing,
+      });
+    }
+
     const token = jwt.sign(
       {
         userId: user.id,

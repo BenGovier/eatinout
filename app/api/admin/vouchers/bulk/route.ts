@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // app/api/admin/vouchers/bulk/route.ts
 import { NextResponse } from "next/server";
 import Stripe from "stripe";
@@ -293,7 +294,7 @@ async function processBatch(rows: IncomingRow[], batchSize: number = 8) {
   return { results, createdVouchers };
 }
 
-export async function POST(req: Request) {
+async function POST_handler(req: Request) {
   try {
     const adminCheck = await verifyAdminToken(req);
     if (!adminCheck.success) {
@@ -353,3 +354,5 @@ export async function POST(req: Request) {
     );
   }
 }
+
+export const POST = withAdminRoute(POST_handler)

@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // app/api/admin/carousels/[id]/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -92,7 +93,7 @@ function buildRestaurantRows(carouselId: string, restaurants: any) {
   return Array.from(rows.values());
 }
 
-export async function PUT(
+async function PUT_handler(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
@@ -192,7 +193,7 @@ export async function PUT(
   }
 }
 
-export async function DELETE(
+async function DELETE_handler(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
@@ -233,7 +234,7 @@ export async function DELETE(
   }
 }
 
-export async function GET(
+async function GET_handler(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
@@ -267,3 +268,7 @@ export async function GET(
     );
   }
 }
+
+export const PUT = withAdminRoute(PUT_handler)
+export const DELETE = withAdminRoute(DELETE_handler)
+export const GET = withAdminRoute(GET_handler)

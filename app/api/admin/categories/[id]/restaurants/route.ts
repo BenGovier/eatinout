@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // app/api/admin/categories/[id]/restaurants/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import supabaseAdmin from "@/lib/supabase/admin";
@@ -12,7 +13,7 @@ const dbCheck = (res: { error: any }) => {
 };
 
 // GET restaurants for a specific category
-export async function GET(
+async function GET_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -106,7 +107,7 @@ export async function GET(
 }
 
 // DELETE - Unassign restaurant from category
-export async function DELETE(
+async function DELETE_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -195,3 +196,6 @@ export async function DELETE(
     );
   }
 }
+
+export const GET = withAdminRoute(GET_handler)
+export const DELETE = withAdminRoute(DELETE_handler)

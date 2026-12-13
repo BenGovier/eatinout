@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // app/api/admin/offers/[id]/pin/route.ts
 import { NextResponse } from "next/server";
 import { NextRequest } from "next/server";
@@ -5,7 +6,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { verifyAdminToken } from "@/lib/auth-admin";
 
 // PUT endpoint to pin / unpin an offer (restaurant-wise)
-export async function PUT(
+async function PUT_handler(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
@@ -106,3 +107,5 @@ export async function PUT(
     );
   }
 }
+
+export const PUT = withAdminRoute(PUT_handler)

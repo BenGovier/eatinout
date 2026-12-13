@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import { NextResponse, type NextRequest } from "next/server"
 import supabaseAdmin from "@/lib/supabase/admin"
 import { verifyAdminToken } from "@/lib/auth-admin"
@@ -80,7 +81,7 @@ async function loadEvents(from: Date, to: Date, brandId: string | null) {
   return { rows, truncated: rows.length >= MAX_ROWS }
 }
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   const admin = await verifyAdminToken(req)
   if (!admin.success) {
     const forbidden = admin.message === "Unauthorized - Not an admin"
@@ -203,3 +204,5 @@ export async function GET(req: NextRequest) {
     return json({ success: false, message: "Sharing reporting is temporarily unavailable" }, 500)
   }
 }
+
+export const GET = withAdminRoute(GET_handler)

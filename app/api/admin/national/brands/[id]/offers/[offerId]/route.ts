@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import { NextResponse, type NextRequest } from "next/server"
 import supabaseAdmin from "@/lib/supabase/admin"
 import { verifyAdminToken } from "@/lib/auth-admin"
@@ -135,7 +136,7 @@ function auditValue(field: EditableField, value: string | null) {
   return value
 }
 
-export async function GET(req: NextRequest, { params }: RouteContext) {
+async function GET_handler(req: NextRequest, { params }: RouteContext) {
   try {
     const adminCheck = await verifyAdminToken(req)
     if (!adminCheck.success || !adminCheck.userId) return adminFailureResponse(adminCheck.message)
@@ -170,7 +171,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
   }
 }
 
-export async function PATCH(req: NextRequest, { params }: RouteContext) {
+async function PATCH_handler(req: NextRequest, { params }: RouteContext) {
   try {
     const adminCheck = await verifyAdminToken(req)
     if (!adminCheck.success || !adminCheck.userId) return adminFailureResponse(adminCheck.message)
@@ -283,3 +284,6 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     return json({ success: false, message: "An error occurred" }, 500)
   }
 }
+
+export const GET = withAdminRoute(GET_handler)
+export const PATCH = withAdminRoute(PATCH_handler)

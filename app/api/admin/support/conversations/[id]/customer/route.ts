@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import type { NextRequest } from "next/server"
 import { getCustomerPanel, linkCustomer, unlinkCustomer } from "@/lib/support/customers"
 import { SupportError } from "@/lib/support/errors"
@@ -13,12 +14,12 @@ async function readBody(req: NextRequest) {
   })
 }
 
-export async function GET(req: NextRequest, { params }: Context) {
+async function GET_handler(req: NextRequest, { params }: Context) {
   const { id } = await params
   return withSupportAdmin(req, async ({ store }) => json(await getCustomerPanel(id, store)))
 }
 
-export async function POST(req: NextRequest, { params }: Context) {
+async function POST_handler(req: NextRequest, { params }: Context) {
   const { id } = await params
   return withSupportAdmin(
     req,
@@ -27,7 +28,7 @@ export async function POST(req: NextRequest, { params }: Context) {
   )
 }
 
-export async function DELETE(req: NextRequest, { params }: Context) {
+async function DELETE_handler(req: NextRequest, { params }: Context) {
   const { id } = await params
   return withSupportAdmin(
     req,
@@ -35,3 +36,7 @@ export async function DELETE(req: NextRequest, { params }: Context) {
     { mutation: true },
   )
 }
+
+export const GET = withAdminRoute(GET_handler)
+export const POST = withAdminRoute(POST_handler)
+export const DELETE = withAdminRoute(DELETE_handler)

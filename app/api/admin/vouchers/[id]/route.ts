@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // app/api/admin/vouchers/[id]/route.ts
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -42,7 +43,7 @@ function toLegacyVoucher(r: any) {
   };
 }
 
-export async function PATCH(
+async function PATCH_handler(
   req: Request,
   { params }: { params: { id: string } }
 ) {
@@ -103,7 +104,7 @@ export async function PATCH(
   }
 }
 
-export async function DELETE(
+async function DELETE_handler(
   req: Request,
   { params }: { params: { id: string } }
 ) {
@@ -192,3 +193,6 @@ export async function DELETE(
     );
   }
 }
+
+export const PATCH = withAdminRoute(PATCH_handler)
+export const DELETE = withAdminRoute(DELETE_handler)

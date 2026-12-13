@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // app/api/admin/offers/route.ts
 import { NextResponse } from "next/server";
 import { NextRequest } from "next/server";
@@ -55,7 +56,7 @@ function toLegacyOffer(o: any) {
 }
 
 // GET active offers with restaurant information
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   try {
     // Verify admin authentication
     const adminCheck = await verifyAdminToken(req);
@@ -182,3 +183,5 @@ export async function GET(req: NextRequest) {
     );
   }
 }
+
+export const GET = withAdminRoute(GET_handler)

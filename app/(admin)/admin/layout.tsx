@@ -1,59 +1,36 @@
-'use client'
-
 import type React from "react"
-import { useRouter } from "next/navigation"
-import { useEffect } from "react"
-import { useAuth } from "@/context/auth-context"
-import { Spinner } from "@/components/ui/spinner"
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { AdminShell } from "@/components/admin/shell/admin-shell"
+import { AdminAccessDenied } from "@/components/admin/access-denied"
+import { AdminClientLayout } from "@/components/admin/shell/admin-client-layout"
+import { gateStaffPage } from "@/lib/admin/page-gate"
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      refetchOnWindowFocus: false,
-      retry: 1,
-    },
-  },
-});
+export const dynamic = "force-dynamic"
 
-export default function AdminLayout({
-  children,
-}: {
-  children: React.ReactNode
-}) {
-  const router = useRouter();
-  const { user, authLoading } = useAuth();
+export default async function AdminLayout({ children }: { children: React.ReactNode }) {
+  const gate = await gateStaffPage("any_staff")
 
-  useEffect(() => {
-    // Only check once auth loading is complete
-    if (!authLoading) {
-      // Check if user is admin
-      if (!user || user.role !== "admin") {
-        console.error("Unauthorized: Not an admin");
-        router.push("/sign-in");
-      } else {
-        // Sync offer statuses on every admin page load (fire-and-forget)
-        fetch("/api/admin/sync-offer-status", { method: "POST" }).catch(() => {});
-      }
-    }
-  }, [authLoading, user, router]);
-
-  // Show loading while checking authentication
-  if (authLoading) {
-    return <Spinner />;
+  if (gate.status === "blocked") {
+    return (
+      <main className="admin-theme flex min-h-dvh items-center justify-center bg-admin-workspace p-6 text-foreground">
+        <AdminAccessDenied title={gate.title} message={gate.message} showHomeLink={false} />
+      </main>
+    )
   }
 
-  // If not authenticated or not admin, show loading while redirecting
-  if (!user || user.role !== "admin") {
-    return <Spinner />;
-  }
-
+  const identity = gate.identity
   return (
-    <QueryClientProvider client={queryClient}>
-      <AdminShell user={{ firstName: user.firstName, lastName: user.lastName, email: user.email }}>
-        {children}
-      </AdminShell>
-    </QueryClientProvider>
+    <AdminClientLayout
+      staff={{
+        userId: identity.userId,
+        email: identity.email ?? "",
+        firstName: identity.firstName,
+        lastName: identity.lastName,
+        roleName: identity.roleName,
+        mode: identity.mode,
+        isSharedAccount: identity.isSharedAccount,
+        permissions: identity.permissions,
+      }}
+    >
+      {children}
+    </AdminClientLayout>
   )
 }

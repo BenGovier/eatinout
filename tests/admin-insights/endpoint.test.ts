@@ -1,7 +1,7 @@
 import jwt from "jsonwebtoken"
 import { NextRequest } from "next/server"
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 // Hoisted above the imports: lib/auth-admin reads JWT_SECRET when it is first imported.
 vi.hoisted(() => {
@@ -11,6 +11,8 @@ vi.hoisted(() => {
 const supportConfig = vi.hoisted(() => ({ enabled: true }))
 vi.mock("@/lib/support/config", () => ({ getSupportConfig: () => supportConfig }))
 
+import { setGuardDepsForTesting } from "@/lib/admin/guard"
+import { adminUser, guardDepsFromUsers } from "../helpers/guard-deps"
 import { handleInsightsRequest } from "@/lib/admin-insights/handler"
 
 const NOW = new Date("2026-12-07T12:00:00Z")
@@ -87,6 +89,9 @@ function request(path: string, cookie?: string) {
   if (cookie) headers.set("cookie", `auth_token=${cookie}`)
   return new NextRequest(new URL(path, "http://localhost:3000"), { headers })
 }
+
+beforeAll(() => setGuardDepsForTesting(guardDepsFromUsers(() => [adminUser("admin-1")])))
+afterAll(() => setGuardDepsForTesting(null))
 
 const ADMIN = token({ userId: "admin-1", role: "admin" })
 

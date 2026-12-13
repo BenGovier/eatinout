@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import jwt from "jsonwebtoken";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { staffModuleDenied } from "@/lib/admin/guard";
 
 const JWT_SECRET = process.env.JWT_SECRET as string;
 
@@ -34,6 +35,8 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
       }
 
       if (decoded.role === "admin") {
+        const denied = await staffModuleDenied({ cookies: cookieStore }, "deals", "manage");
+        if (denied) return denied;
         isAdmin = true;
       } else {
         restaurantId = decoded.restaurantId || null;

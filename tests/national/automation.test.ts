@@ -3,6 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const auth = vi.hoisted(() => ({ result: { success: true, userId: "admin-1" } as Record<string, unknown> }))
+// Staff permission checks are covered by tests/admin-staff; these tests exercise the handlers behind them.
+vi.mock("@/lib/admin/with-admin-route", () => ({ withAdminRoute: (handler: unknown) => handler }))
 vi.mock("@/lib/auth-admin", () => ({ verifyAdminToken: async () => auth.result }))
 
 import { normaliseSourceUrl } from "@/lib/national/automation/source-url"

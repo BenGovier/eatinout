@@ -16,7 +16,17 @@ function createAdminClient() {
   })
 }
 
-export const supabaseAdmin: SupabaseClient =
-  globalThis.supabaseAdmin ?? (globalThis.supabaseAdmin = createAdminClient())
+function getAdminClient(): SupabaseClient {
+  return globalThis.supabaseAdmin ?? (globalThis.supabaseAdmin = createAdminClient())
+}
+
+// Created on first use so importing this module never throws; a missing key still fails on the first query.
+export const supabaseAdmin: SupabaseClient = new Proxy({} as SupabaseClient, {
+  get(_target, key) {
+    const client = getAdminClient() as unknown as Record<PropertyKey, unknown>
+    const value = client[key]
+    return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(client) : value
+  },
+})
 
 export default supabaseAdmin

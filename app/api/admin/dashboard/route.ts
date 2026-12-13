@@ -1,10 +1,11 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // api/admin/dashboard/route.ts
 import { NextResponse } from "next/server"
 import { NextRequest } from "next/server"
 import supabaseAdmin from "@/lib/supabase/admin"
 import { verifyAdminToken } from "@/lib/auth-admin"
 
-export async function GET(req: NextRequest) {
+async function GET_handler(req: NextRequest) {
   try {
     // Verify admin authentication
     const adminCheck = await verifyAdminToken(req)
@@ -105,3 +106,5 @@ export async function GET(req: NextRequest) {
     )
   }
 }
+
+export const GET = withAdminRoute(GET_handler)

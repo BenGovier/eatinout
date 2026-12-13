@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // api/admin/users/[id]/route.ts
 import { NextResponse } from "next/server";
 import supabaseAdmin from "@/lib/supabase/admin";
@@ -30,7 +31,7 @@ const dbCheck = (res: { error: any }) => {
   if (res.error) throw new Error(res.error.message);
 };
 
-export async function GET(req: Request, { params }: { params: { id: string } }) {
+async function GET_handler(req: Request, { params }: { params: { id: string } }) {
   try {
     // Verify admin authentication
     const adminCheck = await verifyAdminToken(req);
@@ -121,7 +122,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
 // Initialize Stripe outside of the function to avoid repeated initialization
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
 
-export async function DELETE(
+async function DELETE_handler(
   req: Request,
   { params }: { params: { id: string } }
 ) {
@@ -286,3 +287,6 @@ export async function DELETE(
     );
   }
 }
+
+export const GET = withAdminRoute(GET_handler)
+export const DELETE = withAdminRoute(DELETE_handler)

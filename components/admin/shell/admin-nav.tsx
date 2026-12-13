@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { adminNavGroups, findActiveNavItem, type AdminNavItem } from "./nav-config"
+import { canSeeHref, useStaff } from "./staff-context"
 
 type AdminNavProps = {
   collapsed?: boolean
@@ -14,10 +15,14 @@ type AdminNavProps = {
 export function AdminNav({ collapsed = false, onNavigate }: AdminNavProps) {
   const pathname = usePathname() ?? ""
   const activeHref = findActiveNavItem(pathname)?.item.href
+  const staff = useStaff()
+  const visibleGroups = adminNavGroups
+    .map((group) => ({ ...group, items: group.items.filter((item) => canSeeHref(staff, item.href)) }))
+    .filter((group) => group.items.length > 0)
 
   return (
     <nav aria-label="Admin" className="flex flex-col gap-5">
-      {adminNavGroups.map((group, index) => {
+      {visibleGroups.map((group, index) => {
         const labelId = `admin-nav-group-${index}`
         return (
           <div key={group.label} role="group" aria-labelledby={labelId} className="flex flex-col gap-1">

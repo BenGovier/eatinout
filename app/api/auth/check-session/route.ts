@@ -5,6 +5,7 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import supabaseAdmin from "@/lib/supabase/admin";
 import jwt from "jsonwebtoken";
 import dotenv from "dotenv";
+import { isStaffSchemaReady } from "@/lib/admin/db";
 
 dotenv.config();
 
@@ -40,6 +41,17 @@ export async function GET(req: Request) {
     //     redirectUrl: res.data.url, // send Stripe URL to client
     //   });
     // }
+    // Staff must sign in with password and an email code; social sign-in never grants admin access.
+    if (user.role === "admin" && (await isStaffSchemaReady().catch(() => true))) {
+      return NextResponse.json(
+        {
+          message: "Staff accounts sign in with email, password and a sign-in code.",
+          requiresStaffLogin: true,
+        },
+        { status: 403 }
+      );
+    }
+
     let restaurantId: string | undefined = undefined;
 
     if (user.role === "restaurant") {

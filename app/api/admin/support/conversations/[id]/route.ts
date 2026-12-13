@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import type { NextRequest } from "next/server"
 import { assertConversationId, getConversationDetail, updateConversation } from "@/lib/support/conversations"
 import { SupportError } from "@/lib/support/errors"
@@ -7,7 +8,7 @@ export const dynamic = "force-dynamic"
 
 type Context = { params: Promise<{ id: string }> }
 
-export async function GET(req: NextRequest, { params }: Context) {
+async function GET_handler(req: NextRequest, { params }: Context) {
   const { id } = await params
   return withSupportAdmin(req, async ({ store }) => {
     const detail = await getConversationDetail(id, store)
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest, { params }: Context) {
   })
 }
 
-export async function PATCH(req: NextRequest, { params }: Context) {
+async function PATCH_handler(req: NextRequest, { params }: Context) {
   const { id } = await params
   return withSupportAdmin(
     req,
@@ -33,3 +34,6 @@ export async function PATCH(req: NextRequest, { params }: Context) {
     { mutation: true },
   )
 }
+
+export const GET = withAdminRoute(GET_handler)
+export const PATCH = withAdminRoute(PATCH_handler)

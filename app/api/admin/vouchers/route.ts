@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 // app/api/admin/vouchers/route.ts
 import { NextResponse } from "next/server";
 import Stripe from "stripe";
@@ -144,7 +145,7 @@ function toVoucherRow(f: ReturnType<typeof buildVoucherFieldsFromAdminPayload>) 
 }
 
 // GET: Fetch all vouchers
-export async function GET(req: Request) {
+async function GET_handler(req: Request) {
   try {
     const adminCheck = await verifyAdminToken(req);
     if (!adminCheck.success) {
@@ -281,7 +282,7 @@ export async function GET(req: Request) {
 
 // POST: Create a new voucher
 // POST: Create a new voucher
-export async function POST(req: Request) {
+async function POST_handler(req: Request) {
   try {
     const adminCheck = await verifyAdminToken(req);
     if (!adminCheck.success) {
@@ -409,7 +410,7 @@ export async function POST(req: Request) {
 
 
 // PUT: Update an existing voucher// PUT: Update an existing voucher
-export async function PUT(req: Request) {
+async function PUT_handler(req: Request) {
   try {
     const adminCheck = await verifyAdminToken(req);
     if (!adminCheck.success) {
@@ -531,3 +532,7 @@ export async function PUT(req: Request) {
     );
   }
 }
+
+export const GET = withAdminRoute(GET_handler)
+export const POST = withAdminRoute(POST_handler)
+export const PUT = withAdminRoute(PUT_handler)

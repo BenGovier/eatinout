@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import type { NextRequest } from "next/server"
 import { assertConversationId } from "@/lib/support/conversations"
 import { sanitizeFilename } from "@/lib/support/email"
@@ -16,7 +17,7 @@ type Context = { params: Promise<{ id: string }> }
  * Streams an attachment from Resend through this admin-only route. Files are always downloaded
  * (never rendered inline) as application/octet-stream, so attached HTML or SVG cannot run on our origin.
  */
-export async function GET(req: NextRequest, { params }: Context) {
+async function GET_handler(req: NextRequest, { params }: Context) {
   const { id } = await params
   return withSupportAdmin(req, async ({ store }) => {
     assertConversationId(id)
@@ -47,3 +48,5 @@ export async function GET(req: NextRequest, { params }: Context) {
     })
   })
 }
+
+export const GET = withAdminRoute(GET_handler)

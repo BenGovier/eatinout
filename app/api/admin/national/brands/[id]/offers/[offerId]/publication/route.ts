@@ -1,3 +1,4 @@
+import { withAdminRoute } from "@/lib/admin/with-admin-route"
 import { NextResponse, type NextRequest } from "next/server"
 import supabaseAdmin from "@/lib/supabase/admin"
 import { verifyAdminToken } from "@/lib/auth-admin"
@@ -179,7 +180,7 @@ function readinessResponse(checks: ReadinessCheck[]) {
   return { ready: checks.every((check) => check.ok), checks }
 }
 
-export async function GET(req: NextRequest, { params }: RouteContext) {
+async function GET_handler(req: NextRequest, { params }: RouteContext) {
   try {
     const adminCheck = await verifyAdminToken(req)
     if (!adminCheck.success || !adminCheck.userId) return adminFailureResponse(adminCheck.message)
@@ -207,7 +208,7 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
   }
 }
 
-export async function POST(req: NextRequest, { params }: RouteContext) {
+async function POST_handler(req: NextRequest, { params }: RouteContext) {
   try {
     const adminCheck = await verifyAdminToken(req)
     if (!adminCheck.success || !adminCheck.userId) return adminFailureResponse(adminCheck.message)
@@ -335,3 +336,6 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
     return json({ success: false, message: "An error occurred" }, 500)
   }
 }
+
+export const GET = withAdminRoute(GET_handler)
+export const POST = withAdminRoute(POST_handler)

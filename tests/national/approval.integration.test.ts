@@ -7,6 +7,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 // Integration tests for candidate approval: real handlers + real migration SQL on an in-memory Postgres.
 // Only admin authentication and the Supabase client transport are replaced.
 
+// Staff permission checks are covered by tests/admin-staff; these tests exercise the handlers behind them.
+vi.mock("@/lib/admin/with-admin-route", () => ({ withAdminRoute: (handler: unknown) => handler }))
 vi.mock("@/lib/auth-admin", () => ({
   verifyAdminToken: vi.fn(async (req: NextRequest) => {
     const role = req.headers.get("x-test-role")
