@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto"
 import sendEmail from "@/lib/sendEmail"
 import { activityFromIdentity, adminRequestContext, logAdminActivity } from "./activity"
+import { isEnforcementActiveSafe } from "./enforcement"
 import { db, displayName, revokeAllStaffSessions, revokeStaffSession, USER_COLUMNS, STAFF_COLUMNS, type StaffRow, type StaffUserRow } from "./db"
 import {
   diffFromPreset,
@@ -229,6 +230,9 @@ export async function setStaffStatus(userId: string, status: "active" | "suspend
   if (userId === identity.userId) throw new TeamError(400, "self", "You can't suspend or reactivate yourself")
   const before = await requireStaff(userId)
   if (before.status === status) return
+  if (status === "active" && before.is_shared_account && (await isEnforcementActiveSafe())) {
+    throw new TeamError(409, "shared_retired", "The shared login has been retired and can't be reactivated here.")
+  }
   const now = new Date().toISOString()
   const { error } = await db()
     .from("admin_staff")

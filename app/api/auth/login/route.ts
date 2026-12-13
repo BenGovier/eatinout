@@ -9,8 +9,9 @@ import RestaurantRegistrationEmail from "@/utils/email-templates/RestaurantRegis
 import sendEmail from "@/lib/sendEmail";
 import { RateLimiterMemory } from "rate-limiter-flexible";
 import { getStaffRow, hashIp, isStaffSchemaReady } from "@/lib/admin/db";
-import { StaffLoginError, maskEmail, startStaffChallenge } from "@/lib/admin/login-code";
-import { STAFF_MFA_COOKIE, signMfaToken, staffCookieOptions } from "@/lib/admin/session";
+import { StaffLoginError, createStaffSession, maskEmail, startStaffChallenge } from "@/lib/admin/login-code";
+import { STAFF_MFA_COOKIE, STAFF_SESSION_SECONDS, signMfaToken, staffCookieOptions } from "@/lib/admin/session";
+import { allowsBootstrapSignIn, isEnforcementActive } from "@/lib/admin/enforcement";
 dotenv.config();
 
 const JWT_SECRET = process.env.JWT_SECRET as string;
@@ -234,6 +235,53 @@ export async function POST(req: any) {
             { message: "Your staff access has been suspended. Contact a Super Admin.", code: "suspended" },
             { status: 403 }
           );
+        }
+        // Bootstrap phase only: the shared account's mailbox does not exist, so it signs in with its
+        // password until both named Super Admins are active and enforcement is switched on.
+        if (staff.is_shared_account) {
+          let enforced: boolean;
+          try {
+            enforced = await isEnforcementActive();
+          } catch {
+            return NextResponse.json({ message: "Staff sign-in is temporarily unavailable." }, { status: 503 });
+          }
+          if (!allowsBootstrapSignIn(staff, enforced)) {
+            return NextResponse.json(
+              { message: "This shared login has been retired. Sign in with your own staff account.", code: "suspended" },
+              { status: 403 }
+            );
+          }
+          const staffUser = {
+            id: String(user.id),
+            email: user.email,
+            role: user.role,
+            is_deleted: user.is_deleted,
+            first_name: user.first_name,
+            last_name: user.last_name,
+          };
+          const session = await createStaffSession(staffUser, staff, {
+            ipHash: hashIp(ip),
+            userAgent: req.headers.get("user-agent"),
+            method: "bootstrap",
+          });
+          const response = NextResponse.json(
+            {
+              message: "Login successful",
+              role: "admin",
+              email: user.email,
+              userId: String(user.id),
+              firstName: user.first_name ?? "",
+              lastName: user.last_name ?? "",
+              restaurantId: null,
+              subscriptionStatus: "inactive",
+              isTrialing: false,
+              sessionExpiresAt: session.expiresAt,
+            },
+            { headers: { "Cache-Control": "private, no-store" } }
+          );
+          response.cookies.set({ name: "auth_token", value: session.token, ...staffCookieOptions(STAFF_SESSION_SECONDS) });
+          response.cookies.set({ name: "user_role", value: "admin", path: "/", sameSite: "lax", maxAge: STAFF_SESSION_SECONDS });
+          return response;
         }
         try {
           const challengeId = await startStaffChallenge(

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 
-type InviteInfo = { success: boolean; message: string; email?: string; roleName?: string; hasAccount?: boolean }
+type InviteInfo = { success: boolean; message: string; email?: string; roleName?: string; hasAccount?: boolean; needsPassword?: boolean }
 
 const fetchInvite = async (url: string): Promise<InviteInfo> => {
   const res = await fetch(url, { cache: "no-store" })
@@ -43,11 +43,12 @@ export function AcceptInviteForm({ token }: { token: string }) {
   }
 
   const hasAccount = Boolean(data.hasAccount)
+  const confirmExisting = hasAccount && !data.needsPassword
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     setError("")
-    if (!hasAccount && password !== confirm) {
+    if (!confirmExisting && password !== confirm) {
       setError("Passwords don't match")
       return
     }
@@ -78,7 +79,11 @@ export function AcceptInviteForm({ token }: { token: string }) {
         <p className="text-sm leading-relaxed text-muted-foreground text-pretty">
           You&apos;ve been invited as <span className="font-semibold text-foreground">{data.roleName}</span> using{" "}
           <span className="font-semibold text-foreground">{data.email}</span>.
-          {hasAccount ? " Confirm your existing password to accept." : " Set up your account to accept."}
+          {confirmExisting
+            ? " Confirm your existing password to accept."
+            : hasAccount
+              ? " Create a password for your existing account to accept."
+              : " Set up your account to accept."}
         </p>
       </div>
 
@@ -96,20 +101,20 @@ export function AcceptInviteForm({ token }: { token: string }) {
       )}
 
       <div className="flex flex-col gap-2">
-        <Label htmlFor="invite-password">{hasAccount ? "Your password" : "Create a password"}</Label>
+        <Label htmlFor="invite-password">{confirmExisting ? "Your password" : "Create a password"}</Label>
         <Input
           id="invite-password"
           type="password"
           required
-          minLength={hasAccount ? 1 : 10}
-          autoComplete={hasAccount ? "current-password" : "new-password"}
+          minLength={confirmExisting ? 1 : 10}
+          autoComplete={confirmExisting ? "current-password" : "new-password"}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
-        {!hasAccount && <p className="text-xs text-muted-foreground">At least 10 characters.</p>}
+        {!confirmExisting && <p className="text-xs text-muted-foreground">At least 10 characters.</p>}
       </div>
 
-      {!hasAccount && (
+      {!confirmExisting && (
         <div className="flex flex-col gap-2">
           <Label htmlFor="invite-confirm">Confirm password</Label>
           <Input id="invite-confirm" type="password" required autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />

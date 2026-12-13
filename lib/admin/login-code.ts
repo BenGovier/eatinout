@@ -197,8 +197,9 @@ export async function resendStaffChallenge(user: StaffUserRow, challengeId: stri
 export async function createStaffSession(
   user: StaffUserRow,
   staff: StaffRow,
-  meta: { ipHash: string | null; userAgent: string | null },
+  meta: { ipHash: string | null; userAgent: string | null; method?: "otp" | "bootstrap" },
 ) {
+  const method = meta.method ?? "otp"
   const now = Date.now()
   const expiresAt = new Date(now + STAFF_SESSION_SECONDS * 1000).toISOString()
   const { data, error } = await db()
@@ -209,6 +210,7 @@ export async function createStaffSession(
       expires_at: expiresAt,
       ip_hash: meta.ipHash,
       user_agent: meta.userAgent?.slice(0, 400) ?? null,
+      auth_method: method,
     })
     .select("id")
     .single()
@@ -222,6 +224,7 @@ export async function createStaffSession(
     firstName: user.first_name ?? "",
     lastName: user.last_name ?? "",
     sessionId: data.id as string,
+    method,
   })
 
   await logAdminActivity({
@@ -230,8 +233,9 @@ export async function createStaffSession(
     sessionId: data.id as string,
     ipHash: meta.ipHash,
     module: "auth",
-    action: "auth.sign_in",
+    action: method === "bootstrap" ? "auth.sign_in_bootstrap" : "auth.sign_in",
     details: {
+      method,
       name: displayName(user),
       role: roleName(staff.role_key),
       shared_account: staff.is_shared_account,

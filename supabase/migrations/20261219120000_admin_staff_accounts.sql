@@ -1,9 +1,15 @@
 -- Admin staff accounts, permissions, email-code login, sessions, invitations and activity log.
---   * Five new tables. No change to the users table, customer or restaurant data, subscriptions, or existing RLS.
+--   * Seven new tables. No change to the users table, customer or restaurant data, subscriptions, or existing RLS.
 --   * Only the existing shared login (admin@eatout.com) is seeded, as a Super Admin flagged is_shared_account,
 --     so the team cannot be locked out. Other existing administrators get NO access until named and approved
---     with 20261219120000_admin_staff_accounts_approve.sql.
---   * A trigger blocks any change that would leave zero active Super Admins.
+--     with 20261219120000_admin_staff_accounts_approve.sql or invited from Team & Permissions.
+--   * BOOTSTRAP PHASE: admin@eatout.com cannot receive email, so until mandatory enforcement is activated
+--     (admin_security_settings.enforcement_activated_at) the shared account alone may sign in with its
+--     password only. Every other staff account always needs the emailed code. Activation is a separate,
+--     guarded script (..._activate_enforcement.sql) that requires both named Super Admins to have signed in
+--     with an emailed code, then suspends the shared account and revokes its sessions.
+--   * A trigger blocks any change that would leave zero active Super Admins, and blocks reactivating the
+--     shared account while enforcement is active.
 --   * Every table has RLS enabled with no policies and no anon/authenticated grants: only the server
 --     (service role) can read or write them.
 -- Until this migration runs, the app keeps the previous single-admin behaviour (detected automatically).
@@ -68,6 +74,8 @@ create table if not exists public.admin_sessions (
   revoked_reason  text check (revoked_reason is null or length(revoked_reason) <= 64),
   ip_hash         text,
   user_agent      text check (user_agent is null or length(user_agent) <= 400),
+  -- 'otp' = password + emailed code. 'bootstrap' = shared account password-only, before enforcement.
+  auth_method     text not null default 'otp' check (auth_method = any (array['otp', 'bootstrap'])),
   check (expires_at > created_at and expires_at <= created_at + interval '12 hours 5 minutes')
 );
 
@@ -136,6 +144,25 @@ create index if not exists admin_activity_log_created_idx on public.admin_activi
 create index if not exists admin_activity_log_actor_idx on public.admin_activity_log (actor_user_id, created_at desc);
 create index if not exists admin_activity_log_module_idx on public.admin_activity_log (module, created_at desc);
 
+-- 5b. Mandatory enforcement switch (single row). NULL = bootstrap phase. ------------------------------------
+create table if not exists public.admin_security_settings (
+  id                         boolean primary key default true check (id),
+  enforcement_activated_at   timestamptz,
+  enforcement_activated_by   text,
+  updated_at                 timestamptz not null default now()
+);
+
+insert into public.admin_security_settings (id) values (true) on conflict (id) do nothing;
+
+-- 5c. Prior role of any existing account promoted to administrator for staff access, so it can be restored.
+create table if not exists public.admin_role_promotions (
+  user_id        text primary key references public.users (id) on delete cascade,
+  email          text not null,
+  previous_role  text,
+  promoted_at    timestamptz not null default now(),
+  restored_at    timestamptz
+);
+
 -- 6. Never leave zero active Super Admins ---------------------------------------------------------------------
 create or replace function public.admin_staff_keep_super_admin()
 returns trigger
@@ -169,6 +196,12 @@ begin
   if tg_op = 'DELETE' then
     return old;
   end if;
+
+  if new.is_shared_account and new.status = 'active' and old.status <> 'active'
+     and exists (select 1 from public.admin_security_settings where enforcement_activated_at is not null) then
+    raise exception 'The shared account cannot be reactivated while enforcement is active' using errcode = 'P0001';
+  end if;
+
   new.updated_at := now();
   return new;
 end $$;
@@ -186,9 +219,12 @@ alter table public.admin_sessions          enable row level security;
 alter table public.admin_login_challenges  enable row level security;
 alter table public.admin_invitations       enable row level security;
 alter table public.admin_activity_log      enable row level security;
+alter table public.admin_security_settings enable row level security;
+alter table public.admin_role_promotions   enable row level security;
 
 revoke all on public.admin_staff, public.admin_sessions, public.admin_login_challenges,
-              public.admin_invitations, public.admin_activity_log
+              public.admin_invitations, public.admin_activity_log,
+              public.admin_security_settings, public.admin_role_promotions
   from anon, authenticated;
 
 -- 8. Retain the shared login so nobody is locked out ----------------------------------------------------------

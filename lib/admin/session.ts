@@ -49,6 +49,8 @@ export type GuardDeps = {
   getUser(id: string): Promise<StaffUserRow | null>
   getStaff(userId: string): Promise<StaffRow | null>
   getSession(id: string): Promise<StaffSessionRow | null>
+  /** Omitted or throwing = enforcement treated as active (bootstrap sessions rejected). */
+  enforcementActive?: () => Promise<boolean>
   now?: () => number
 }
 
@@ -124,7 +126,9 @@ export async function resolveStaffToken(token: string | undefined, deps: GuardDe
     // customer login, social sign-in, refresh-session or anything issued before this release do not.
     const sessionId = typeof decoded.sid === "string" ? decoded.sid : null
     const amr = Array.isArray(decoded.amr) ? decoded.amr : []
-    if (decoded.typ !== STAFF_TOKEN_TYPE || !sessionId || !amr.includes("otp")) return failure("sign_in_again")
+    const viaOtp = amr.includes("otp")
+    const viaBootstrap = !viaOtp && amr.includes("bootstrap")
+    if (decoded.typ !== STAFF_TOKEN_TYPE || !sessionId || (!viaOtp && !viaBootstrap)) return failure("sign_in_again")
 
     const [user, staff, session] = await Promise.all([
       deps.getUser(id),
@@ -134,6 +138,17 @@ export async function resolveStaffToken(token: string | undefined, deps: GuardDe
     if (!user || user.role !== "admin" || user.is_deleted) return failure("not_admin")
     if (!staff) return failure("not_approved")
     if (staff.status !== "active") return failure("suspended")
+
+    if (viaBootstrap) {
+      if (!staff.is_shared_account) return failure("sign_in_again")
+      let enforced = true
+      try {
+        enforced = deps.enforcementActive ? await deps.enforcementActive() : true
+      } catch {
+        enforced = true
+      }
+      if (enforced) return failure("sign_in_again")
+    }
 
     const now = deps.now?.() ?? Date.now()
     if (
@@ -172,6 +187,7 @@ export function signStaffToken(claims: {
   firstName: string
   lastName: string
   sessionId: string
+  method?: "otp" | "bootstrap"
 }) {
   const secret = getJwtSecret()
   if (!secret) throw new Error("JWT_SECRET is not configured")
@@ -184,7 +200,7 @@ export function signStaffToken(claims: {
       lastName: claims.lastName,
       typ: STAFF_TOKEN_TYPE,
       sid: claims.sessionId,
-      amr: ["pwd", "otp"],
+      amr: claims.method === "bootstrap" ? ["pwd", "bootstrap"] : ["pwd", "otp"],
     },
     secret,
     { algorithm: "HS256", expiresIn: STAFF_SESSION_SECONDS },

@@ -56,7 +56,7 @@ export async function GET(req: Request) {
   if (!invite) return json(404, INVALID)
   const user = await findUser(invite.email)
   if (user && user.role !== "admin") return json(409, "This email belongs to a customer account. Ask for an invite to a work email.")
-  return json(200, "ok", { email: invite.email, roleName: roleName(invite.role_key), hasAccount: Boolean(user) })
+  return json(200, "ok", { email: invite.email, roleName: roleName(invite.role_key), hasAccount: Boolean(user), needsPassword: !user?.password_hash })
 }
 
 export async function POST(req: Request) {
@@ -80,8 +80,12 @@ export async function POST(req: Request) {
     if (existing.role !== "admin" || existing.is_deleted) {
       return json(409, "This email belongs to a customer account. Ask for an invite to a work email.")
     }
-    if (!existing.password_hash || !(await bcrypt.compare(password, existing.password_hash))) {
-      return json(401, "That password doesn't match the existing account for this email.")
+    if (existing.password_hash) {
+      if (!(await bcrypt.compare(password, existing.password_hash))) {
+        return json(401, "That password doesn't match the existing account for this email.")
+      }
+    } else if (password.length < MIN_PASSWORD || Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) {
+      return json(400, `Use a password of at least ${MIN_PASSWORD} characters (and no more than 72 bytes).`)
     }
     userId = String(existing.id)
   } else {

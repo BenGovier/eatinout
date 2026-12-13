@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { getStaffRow, getStaffSession, getStaffUser, isStaffSchemaReady } from "./db"
+import { isEnforcementActive } from "./enforcement"
 import { hasCapability, hasModuleAccess, type ModuleKey, type PermissionLevel } from "./permissions"
 import type { RoutePolicy } from "./route-policy"
 import { failure, resolveStaffToken, type GuardDeps, type ResolveResult, type StaffIdentity } from "./session"
@@ -9,6 +10,7 @@ export const liveGuardDeps: GuardDeps = {
   getUser: getStaffUser,
   getStaff: getStaffRow,
   getSession: getStaffSession,
+  enforcementActive: isEnforcementActive,
 }
 
 export type CookieReader =
