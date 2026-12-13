@@ -1,10 +1,13 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { requireAdminResponse } from "@/lib/admin-route-guard";
 
 export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const denied = await requireAdminResponse(req);
+  if (denied) return denied;
   try {
     const { id } = await params;
     const body = await req.json();
@@ -106,9 +109,11 @@ export async function PUT(
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const denied = await requireAdminResponse(req);
+  if (denied) return denied;
   try {
     const { id } = await params;
 

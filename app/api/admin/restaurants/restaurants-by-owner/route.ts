@@ -1,36 +1,14 @@
 // /app/api/admin/restaurants-by-owner/route.ts
 
-import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
-import jwt from "jsonwebtoken";
+import { NextRequest, NextResponse } from "next/server";
 import supabaseAdmin from "@/lib/supabase/admin";
+import { requireAdminResponse } from "@/lib/admin-route-guard";
 
-const JWT_SECRET = process.env.JWT_SECRET as string;
+export async function GET(request: NextRequest) {
+  const denied = await requireAdminResponse(request);
+  if (denied) return denied;
 
-export async function GET(request: Request) {
   try {
-    const cookieStore = cookies();
-    const token = cookieStore.get("auth_token")?.value;
-
-    if (!token) {
-      return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-    }
-
-    let decodedToken;
-    try {
-      decodedToken = jwt.verify(token, JWT_SECRET) as {
-        userId?: string;
-        role: string;
-      };
-
-      // ✅ Only admins allowed to use this route
-      if (decodedToken.role !== "admin") {
-        return NextResponse.json({ message: "Unauthorized - Admin only" }, { status: 403 });
-      }
-    } catch (error) {
-      return NextResponse.json({ message: "Invalid token" }, { status: 401 });
-    }
-
     const url = new URL(request.url);
     const ownerId = url.searchParams.get("id");
 

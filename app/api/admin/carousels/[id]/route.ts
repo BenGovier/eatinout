@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getStorageUrl } from "@/lib/storage-url";
+import { requireAdminResponse } from "@/lib/admin-route-guard";
 
 // carousel with its areas and restaurants (name + images) in one query, like the old populate
 const CAROUSEL_SELECT =
@@ -95,6 +96,8 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await requireAdminResponse(req);
+  if (denied) return denied;
   try {
     const { id } = params;
     const body = await req.json();
@@ -193,6 +196,8 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await requireAdminResponse(req);
+  if (denied) return denied;
   try {
     const { id } = params;
 
@@ -232,6 +237,8 @@ export async function GET(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  const denied = await requireAdminResponse(req);
+  if (denied) return denied;
   try {
     const { id } = params;
 

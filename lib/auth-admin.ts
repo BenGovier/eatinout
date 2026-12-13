@@ -2,6 +2,8 @@ import jwt, { type JwtPayload } from "jsonwebtoken"
 
 type CookieReader = { cookies: { get(name: string): { value: string } | undefined } }
 
+export const ADMIN_AUTH_UNAVAILABLE_MESSAGE = "Unauthorized - Authentication unavailable"
+
 export type AdminAuthResult =
   | { success: true; userId: string; role: "admin"; message?: undefined }
   | { success: false; message: string; userId?: undefined; role?: undefined }
@@ -9,7 +11,7 @@ export type AdminAuthResult =
 /** The signing secret, or null when it is missing or too short to be safe. There is deliberately no fallback. */
 export function getJwtSecret(): string | null {
   const secret = process.env.JWT_SECRET
-  return typeof secret === "string" && secret.length >= 16 ? secret : null
+  return typeof secret === "string" && secret.trim().length >= 16 ? secret : null
 }
 
 export async function verifyAdminToken(req: CookieReader): Promise<AdminAuthResult> {
@@ -17,7 +19,7 @@ export async function verifyAdminToken(req: CookieReader): Promise<AdminAuthResu
     const secret = getJwtSecret()
     if (!secret) {
       console.error("Admin auth unavailable: JWT_SECRET is not configured")
-      return { success: false, message: "Unauthorized - Authentication unavailable" }
+      return { success: false, message: ADMIN_AUTH_UNAVAILABLE_MESSAGE }
     }
 
     const token = req.cookies.get("auth_token")?.value
@@ -27,7 +29,7 @@ export async function verifyAdminToken(req: CookieReader): Promise<AdminAuthResu
 
     let decoded: string | JwtPayload
     try {
-      decoded = jwt.verify(token, secret)
+      decoded = jwt.verify(token, secret, { algorithms: ["HS256"] })
     } catch {
       return { success: false, message: "Unauthorized - Invalid token" }
     }
