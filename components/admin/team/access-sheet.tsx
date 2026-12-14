@@ -9,12 +9,23 @@ import { Label } from "@/components/ui/label"
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { isRoleKey, presetPermissions } from "@/lib/admin/permissions"
 import { AccessEditor, defaultAccess, toRequestBody, type AccessValue } from "./access-editor"
-import { teamRequest, type StaffMember } from "./team-api"
+import { TeamApiError, teamRequest, type StaffMember } from "./team-api"
 
 export type AccessSheetMode =
   | { kind: "invite" }
   | { kind: "approve"; member: StaffMember }
   | { kind: "edit"; member: StaffMember }
+
+function errorMessage(error: unknown) {
+  if (error instanceof TeamApiError) {
+    if (error.status === 401) return "Your session has expired. Sign in again to continue."
+    if (error.status === 403) return error.message || "Only a Super Admin can manage staff access."
+    if (error.status >= 500 && error.message === "Something went wrong") return "The server couldn't complete this request. Try again shortly."
+    return error.message
+  }
+  if (error instanceof TypeError) return "Couldn't reach the server. Check your connection and try again."
+  return error instanceof Error ? error.message : "Something went wrong"
+}
 
 function initialAccess(mode: AccessSheetMode): AccessValue {
   if (mode.kind === "edit" && isRoleKey(mode.member.roleKey)) {
@@ -51,11 +62,13 @@ function AccessForm({ mode, onSaved }: { mode: AccessSheetMode; onSaved: () => v
   const [access, setAccess] = useState<AccessValue>(() => initialAccess(mode))
   const [email, setEmail] = useState("")
   const [saving, setSaving] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
   const copy = COPY[mode.kind]
   const member = "member" in mode ? mode.member : null
 
   async function submit(event: FormEvent) {
     event.preventDefault()
+    setFormError(null)
     setSaving(true)
     try {
       const body = toRequestBody(access)
@@ -70,7 +83,9 @@ function AccessForm({ mode, onSaved }: { mode: AccessSheetMode; onSaved: () => v
       }
       onSaved()
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Something went wrong")
+      const message = errorMessage(error)
+      setFormError(message)
+      toast.error(message)
     } finally {
       setSaving(false)
     }
@@ -104,6 +119,11 @@ function AccessForm({ mode, onSaved }: { mode: AccessSheetMode; onSaved: () => v
           </p>
         )}
         <AccessEditor value={access} onChange={setAccess} disabled={saving} />
+        {formError && (
+          <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm leading-relaxed text-destructive">
+            {formError}
+          </p>
+        )}
       </div>
       <SheetFooter className="border-t border-border">
         <Button type="submit" disabled={saving}>

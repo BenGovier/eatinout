@@ -3,6 +3,7 @@
 import type React from "react"
 import { useEffect } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { Toaster } from "@/components/ui/sonner"
 import { AdminShell } from "./admin-shell"
 import { StaffProvider, type StaffSummary } from "./staff-context"
 
@@ -27,6 +28,7 @@ export function AdminClientLayout({ staff, children }: { staff: StaffSummary; ch
         <AdminShell user={{ firstName: staff.firstName, lastName: staff.lastName, email: staff.email }}>
           {children}
         </AdminShell>
+        <Toaster position="top-right" richColors closeButton />
       </StaffProvider>
     </QueryClientProvider>
   )

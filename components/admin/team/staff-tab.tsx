@@ -43,14 +43,14 @@ const CONFIRM_COPY: Record<Confirm["action"], { title: string; body: string; cta
   remove: { title: "Remove staff access?", body: "Their sessions end and their staff record is deleted. Their account stays but can't open the admin portal.", cta: "Remove access" },
 }
 
-export function StaffTab({ inviteOpen, onInviteClose, onInvited }: { inviteOpen: boolean; onInviteClose: () => void; onInvited: () => void }) {
-  const { data, error, isLoading, mutate } = useSWR<{ staff: StaffMember[] }>("/api/admin/team/staff", teamFetcher)
+export const STAFF_KEY = "/api/admin/team/staff"
+
+export function StaffTab() {
+  const { data, error, isLoading, mutate } = useSWR<{ staff: StaffMember[] }>(STAFF_KEY, teamFetcher)
   const [sheet, setSheet] = useState<AccessSheetMode | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [sessionsFor, setSessionsFor] = useState<StaffMember | null>(null)
   const [busy, setBusy] = useState(false)
-
-  const activeSheet: AccessSheetMode | null = inviteOpen ? { kind: "invite" } : sheet
 
   async function runConfirm() {
     if (!confirm) return
@@ -164,13 +164,10 @@ export function StaffTab({ inviteOpen, onInviteClose, onInvited }: { inviteOpen:
       )}
 
       <AccessSheet
-        mode={activeSheet}
-        onClose={() => (inviteOpen ? onInviteClose() : setSheet(null))}
+        mode={sheet}
+        onClose={() => setSheet(null)}
         onSaved={() => {
-          if (inviteOpen) {
-            onInviteClose()
-            onInvited()
-          } else setSheet(null)
+          setSheet(null)
           void mutate()
         }}
       />
