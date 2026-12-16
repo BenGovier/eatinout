@@ -150,8 +150,8 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
     setFormError(null)
     setSubmitAttempted(true)
     const trimmedEmail = email.trim().toLowerCase()
-    const missingPremiumField = isPremium && (!lastName.trim() || !confirmPassword)
-    if (!firstName.trim() || !trimmedEmail || !password || !zipCode.trim() || missingPremiumField) {
+    const missingPremiumField = isPremium && !lastName.trim()
+    if (!firstName.trim() || !trimmedEmail || !password || !confirmPassword || !zipCode.trim() || missingPremiumField) {
       setFormError("Please fill in all required fields.")
       return
     }
@@ -167,7 +167,7 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
       setFormError("Password is too long. Please use a shorter password.")
       return
     }
-    if (isPremium && confirmPassword !== password) {
+    if (confirmPassword !== password) {
       document.getElementById("join-confirm-password")?.focus()
       return
     }
@@ -198,6 +198,7 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
       lastName: isPremium ? lastName.trim() : "",
       email,
       password,
+      confirmPassword,
       mobile: !isPremium || normalizedMobile === "invalid" ? null : normalizedMobile,
       zipCode: zipCode.trim().toUpperCase(),
       acceptedTerms: agreeToTerms,
@@ -366,8 +367,6 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
                 </p>
               </Field>
 
-              {isPremium && (
-              <>
               <Field id="join-confirm-password" label="Confirm password">
                 <div className="relative">
                   <input
@@ -396,6 +395,8 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
                 )}
               </Field>
 
+              {isPremium && (
+              <>
               <Field id="join-mobile" label="Mobile number (optional)">
                 <input
                   id="join-mobile"

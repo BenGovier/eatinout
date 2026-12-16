@@ -350,7 +350,7 @@ export default function AdminVouchersPage() {
     if (name === "discountValue") {
       const numValue = parseFloat(value);
       if (currentVoucher.discountType === "fixed" && numValue > 4.99) {
-        newErrors[name] = "Fixed discount cannot be more than $4.99";
+        newErrors[name] = "Fixed discount cannot be more than £4.99";
       } else if (currentVoucher.discountType === "percentage" && numValue > 100) {
         newErrors[name] = "Percentage discount cannot be more than 100%";
       } else {
@@ -449,7 +449,7 @@ export default function AdminVouchersPage() {
     const newErrors: any = {};
 
     if (currentVoucher.discountType === "fixed" && currentVoucher.discountValue > 4.99) {
-      newErrors.discountValue = "Fixed discount cannot be more than $4.99";
+      newErrors.discountValue = "Fixed discount cannot be more than £4.99";
     }
     if (currentVoucher.discountType === "percentage" && currentVoucher.discountValue > 100) {
       newErrors.discountValue = "Percentage discount cannot be more than 100%";
@@ -775,7 +775,7 @@ export default function AdminVouchersPage() {
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="discountValue">
-                    {currentVoucher.discountType === "percentage" ? "Percentage (max 100%)" : "Amount (max $4.99)"}
+                    {currentVoucher.discountType === "percentage" ? "Percentage (max 100%)" : "Amount (max £4.99)"}
                   </Label>
                   <Input
                     id="discountValue"

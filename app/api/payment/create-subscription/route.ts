@@ -42,7 +42,8 @@ function buildPricing(priceObj: Stripe.Price | undefined, promoCoupon: Stripe.Co
       discountLabel = `${promoCoupon.percent_off}% off`;
     } else if (promoCoupon.amount_off) {
       discountedAmount = Math.max(0, baseAmount - promoCoupon.amount_off);
-      discountLabel = `${(promoCoupon.amount_off / 100).toFixed(2)} off`;
+      const symbol = (promoCoupon.currency ?? currency).toLowerCase() === "gbp" ? "£" : `${(promoCoupon.currency ?? currency).toUpperCase()} `;
+      discountLabel = `${symbol}${(promoCoupon.amount_off / 100).toFixed(2)} off`;
     }
   }
   return { baseAmount, discountedAmount, currency, interval, intervalCount, discountLabel };

@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { firstName, lastName, email, password, mobile, zipCode, verificationPass, acceptedTerms, marketingEmailConsent } = requestBody;
+    const { firstName, lastName, email, password, confirmPassword, mobile, zipCode, verificationPass, acceptedTerms, marketingEmailConsent } = requestBody;
 
     if (
       !isNonEmptyString(firstName) ||
@@ -126,6 +126,13 @@ export async function POST(req: NextRequest) {
     if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) {
       return NextResponse.json(
         { success: false, message: "Password is too long" },
+        { status: 400 }
+      );
+    }
+
+    if (typeof confirmPassword !== "string" || confirmPassword !== password) {
+      return NextResponse.json(
+        { success: false, message: "Passwords don't match. Please re-enter your password." },
         { status: 400 }
       );
     }

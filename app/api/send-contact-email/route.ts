@@ -9,6 +9,15 @@ import {
   ENQUIRY_TYPE_LABELS,
 } from "@/lib/contact/contact-enquiry";
 import { createFixedWindowRateLimiter } from "@/lib/contact/rate-limit";
+import jwt from "jsonwebtoken";
+import { getJwtSecret } from "@/lib/admin/session";
+import { getSupportConfig } from "@/lib/support/config";
+import { recordContactEnquiry, type ContactCustomer } from "@/lib/support/contact-intake";
+import { SupportNotReadyError } from "@/lib/support/errors";
+import { getSupportStore, type SupportStore } from "@/lib/support/store";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 const MAX_BODY_BYTES = 20_000;
 const TEN_MINUTES_MS = 10 * 60 * 1000;
@@ -17,6 +26,8 @@ const ipRateLimiter = createFixedWindowRateLimiter({ limit: 5, windowMs: TEN_MIN
 const emailRateLimiter = createFixedWindowRateLimiter({ limit: 3, windowMs: TEN_MINUTES_MS });
 
 const SEND_FAILED_MESSAGE = "We couldn't send your message right now. Please try again later.";
+const UNAVAILABLE_MESSAGE =
+  "Our contact form is temporarily unavailable. Please email info@eatinout.com and we'll get back to you.";
 const RATE_LIMITED_MESSAGE = "Too many messages sent. Please wait a few minutes and try again.";
 
 function failure(status: number, message: string) {
@@ -82,20 +93,63 @@ export async function POST(req: NextRequest) {
         },
   );
 
+  const config = getSupportConfig();
+  if (!config.enabled) {
+    console.error(`[contact] Support inbox not configured; missing: ${config.missing.join(", ")}`);
+    return failure(503, UNAVAILABLE_MESSAGE);
+  }
+
+  const store = getSupportStore();
+  let referenceCode: string;
   try {
-    await sendEmail(SUPPORT_INBOX_ADDRESS, buildContactEnquirySubject(enquiry), html, {
+    const customer = await getSignedInCustomer(req, store);
+    const result = await recordContactEnquiry(enquiry, customer, store);
+    referenceCode = result.referenceCode;
+  } catch (error) {
+    if (error instanceof SupportNotReadyError) {
+      console.error("[contact] Support inbox tables are missing");
+      return failure(503, UNAVAILABLE_MESSAGE);
+    }
+    console.error("[contact] Failed to store enquiry:", error instanceof Error ? error.name : "unknown");
+    return failure(500, SEND_FAILED_MESSAGE);
+  }
+
+  // Staff notification only. The conversation is already stored, so a failed notification must
+  // not turn a saved message into an error the customer would retry (creating a duplicate).
+  try {
+    await sendEmail(SUPPORT_INBOX_ADDRESS, `${buildContactEnquirySubject(enquiry)} [Ref: ${referenceCode}]`, html, {
       replyTo: { name: enquiry.name, address: enquiry.email },
       headers: {
         "X-EatinOut-Source": "contact-form",
         "X-EatinOut-Enquiry-Type": enquiry.type,
+        "X-EatinOut-Support": "contact-notification",
       },
     });
   } catch {
-    return failure(500, SEND_FAILED_MESSAGE);
+    console.warn("[contact] Staff notification email failed; enquiry is stored in the support inbox");
   }
 
   return NextResponse.json({
     success: true,
+    reference: referenceCode,
     message: "Thanks, your message has been sent. We'll reply to you by email.",
   });
+}
+
+async function getSignedInCustomer(req: NextRequest, store: SupportStore): Promise<ContactCustomer | null> {
+  const token = req.cookies.get("auth_token")?.value;
+  const secret = getJwtSecret();
+  if (!token || !secret) return null;
+
+  let userId: unknown;
+  try {
+    userId = (jwt.verify(token, secret) as { userId?: unknown }).userId;
+  } catch {
+    return null;
+  }
+  if (typeof userId !== "string" || userId === "") return null;
+
+  const user = await store.getUser(userId);
+  if (!user || user.is_deleted || user.role !== "user" || !user.email) return null;
+  return { userId: user.id, email: user.email };
 }

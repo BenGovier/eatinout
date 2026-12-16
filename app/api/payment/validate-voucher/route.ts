@@ -28,7 +28,7 @@ export async function POST(request: Request) {
     const label = coupon.percent_off
       ? `${coupon.percent_off}% off`
       : coupon.amount_off
-      ? `${(coupon.amount_off / 100).toFixed(2)} off`
+      ? `${(coupon.currency ?? "gbp").toLowerCase() === "gbp" ? "£" : `${(coupon.currency ?? "").toUpperCase()} `}${(coupon.amount_off / 100).toFixed(2)} off`
       : "Discount applied";
 
     return NextResponse.json({ valid: true, label });

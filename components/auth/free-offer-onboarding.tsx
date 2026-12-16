@@ -26,7 +26,7 @@ type Props = {
   returnUrl: string
 }
 
-const STEPS = ["name", "email", "password", "postcode", "terms", "verify"] as const
+const STEPS = ["name", "email", "password", "confirm", "postcode", "terms", "verify"] as const
 type Step = (typeof STEPS)[number]
 
 const MAX_PASSWORD_BYTES = 72
@@ -55,6 +55,8 @@ export function FreeOfferOnboarding({ offer, returnUrl }: Props) {
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
+  const [confirmPassword, setConfirmPassword] = useState("")
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [zipCode, setZipCode] = useState("")
   const [agreeToTerms, setAgreeToTerms] = useState(false)
   const [marketingEmailConsent, setMarketingEmailConsent] = useState(false)
@@ -120,6 +122,13 @@ export function FreeOfferOnboarding({ offer, returnUrl }: Props) {
       if (passwordByteLength(password) > MAX_PASSWORD_BYTES) return setError("That password is too long.")
       return next()
     }
+    if (step === "confirm") {
+      if (!confirmPassword) return setError("Please type your password again.")
+      if (confirmPassword !== password) {
+        return setError("Those passwords don't match. Check for typos, or go back to change your password.")
+      }
+      return next()
+    }
     if (step === "postcode") {
       const normalized = zipCode.trim().toUpperCase().replace(/\s+/g, " ")
       if (!UK_POSTCODE_PATTERN.test(normalized)) return setError("Please enter a valid UK postcode.")
@@ -149,6 +158,7 @@ export function FreeOfferOnboarding({ offer, returnUrl }: Props) {
           lastName: "",
           email,
           password,
+          confirmPassword,
           mobile: null,
           zipCode: zipCode.trim().toUpperCase(),
           acceptedTerms: agreeToTerms,
@@ -338,6 +348,51 @@ export function FreeOfferOnboarding({ offer, returnUrl }: Props) {
                           className="absolute inset-y-0 right-1 flex w-12 items-center justify-center rounded-md text-[#5D636C] hover:text-[#20242B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#20242B]"
                         >
                           {showPassword ? <EyeOff className="h-5 w-5" aria-hidden="true" /> : <Eye className="h-5 w-5" aria-hidden="true" />}
+                        </button>
+                      </div>
+                    </QuestionField>
+                  )}
+
+                  {step === "confirm" && (
+                    <QuestionField
+                      id="onboard-confirm-password"
+                      title="Type it once more."
+                      hint="Just to make sure there are no typos."
+                      error={error}
+                    >
+                      <input
+                        type="email"
+                        name="username"
+                        autoComplete="username"
+                        value={email}
+                        readOnly
+                        hidden
+                      />
+                      <div className="relative">
+                        <input
+                          ref={fieldRef}
+                          id="onboard-confirm-password"
+                          name="confirm-password"
+                          type={showConfirmPassword ? "text" : "password"}
+                          autoComplete="new-password"
+                          enterKeyHint="next"
+                          value={confirmPassword}
+                          onChange={(e) => {
+                            setConfirmPassword(e.target.value)
+                            setError(null)
+                          }}
+                          className={`${inputClassName} pr-14`}
+                          aria-invalid={Boolean(error)}
+                          aria-describedby="onboard-confirm-password-hint onboard-error"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowConfirmPassword((value) => !value)}
+                          aria-label={showConfirmPassword ? "Hide password" : "Show password"}
+                          aria-pressed={showConfirmPassword}
+                          className="absolute inset-y-0 right-1 flex w-12 items-center justify-center rounded-md text-[#5D636C] hover:text-[#20242B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#20242B]"
+                        >
+                          {showConfirmPassword ? <EyeOff className="h-5 w-5" aria-hidden="true" /> : <Eye className="h-5 w-5" aria-hidden="true" />}
                         </button>
                       </div>
                     </QuestionField>
