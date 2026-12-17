@@ -61,16 +61,38 @@ class ApiError extends Error {
     readonly errors?: Record<string, string>,
     readonly readiness?: { ready: boolean; checks: ReadinessCheck[] },
     readonly diagnostic?: DbDiagnostic,
+    readonly missing?: PublicationProblem[],
   ) {
     super(message)
   }
+}
+
+type PublicationProblem = { key: string; field?: string; reason: string }
+
+function readMissing(value: unknown): PublicationProblem[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((p): p is Record<string, unknown> => typeof p === "object" && p !== null && typeof p.reason === "string")
+    .map((p) => ({
+      key: String(p.key ?? "unknown"),
+      field: typeof p.field === "string" ? p.field : undefined,
+      reason: String(p.reason),
+    }))
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: "include", cache: "no-store", ...init })
   const body = await res.json().catch(() => ({}))
   if (!res.ok || body.success === false) {
-    throw new ApiError(body.message ?? "Request failed", res.status, body.result, body.errors, body.readiness, readDiagnostic(body))
+    throw new ApiError(
+      body.message ?? "Request failed",
+      res.status,
+      body.result,
+      body.errors,
+      body.readiness,
+      readDiagnostic(body),
+      readMissing(body.missing),
+    )
   }
   return body as T
 }
@@ -288,6 +310,7 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
   const [tagIds, setTagIds] = useState<string[]>([])
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
+  const [problems, setProblems] = useState<PublicationProblem[]>([])
   const [busy, setBusy] = useState<"approve" | "publish" | "reject" | "resolve" | null>(null)
   const [outcome, setOutcome] = useState<ApprovalOutcome | null>(null)
   const [liveConflict, setLiveConflict] = useState(false)
@@ -309,6 +332,7 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
     setBusy(andPublish ? "publish" : "approve")
     setErrors({})
     setFormError(null)
+    setProblems([])
     try {
       const approved = await request<{ offer_id: string | null }>(`/api/admin/national/automation/candidates/${candidate.id}/approve`, {
         method: "POST",
@@ -343,11 +367,11 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
       // Approve and publish is one server transaction: reaching here with andPublish means the offer is live.
       setOutcome({ offerId, published: andPublish, problems: [] })
     } catch (err) {
-      const apiError = err as ApiError & { missing?: { reason: string }[] }
+      const apiError = err as ApiError
       if (apiError.result === "offer_not_draft") setLiveConflict(true)
       setErrors(apiError.errors ?? {})
-      const missing = apiError.missing?.map((problem) => problem.reason) ?? []
-      setFormError(missing.length > 0 ? `${apiError.message} Missing: ${missing.join("; ")}` : apiError.message)
+      setProblems(apiError.missing ?? [])
+      setFormError(apiError.message)
     } finally {
       setBusy(null)
     }
@@ -544,12 +568,13 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
         </div>
         <div className="flex flex-col gap-2">
           <Label htmlFor="c-deal">Deal label</Label>
-          <Input id="c-deal" value={dealLabel} onChange={(e) => setDealLabel(e.target.value)} maxLength={120} />
+          <Input id="c-deal" value={dealLabel} onChange={(e) => setDealLabel(e.target.value)} maxLength={120} aria-invalid={Boolean(err("offer.deal_label"))} aria-describedby="c-deal-error" />
+          <FieldError id="c-deal-error" message={err("offer.deal_label")} />
         </div>
         <div className="flex flex-col gap-2">
           <Label htmlFor="c-method">Redemption</Label>
           <Select value={method} onValueChange={setMethod}>
-            <SelectTrigger id="c-method">
+            <SelectTrigger id="c-method" aria-invalid={Boolean(err("offer.redemption_method"))} aria-describedby="c-method-error">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -558,18 +583,22 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
               <SelectItem value="link_and_code">Link and code</SelectItem>
             </SelectContent>
           </Select>
+          <FieldError id="c-method-error" message={err("offer.redemption_method")} />
         </div>
         <div className="flex flex-col gap-2 sm:col-span-2">
           <Label htmlFor="c-desc">Description</Label>
-          <Textarea id="c-desc" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} rows={3} />
+          <Textarea id="c-desc" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} rows={3} aria-invalid={Boolean(err("offer.description"))} aria-describedby="c-desc-error" />
+          <FieldError id="c-desc-error" message={err("offer.description")} />
         </div>
         <div className="flex flex-col gap-2 sm:col-span-2">
           <Label htmlFor="c-terms">Terms</Label>
-          <Textarea id="c-terms" value={terms} onChange={(e) => setTerms(e.target.value)} maxLength={5000} rows={3} />
+          <Textarea id="c-terms" value={terms} onChange={(e) => setTerms(e.target.value)} maxLength={5000} rows={3} aria-invalid={Boolean(err("offer.terms"))} aria-describedby="c-terms-error" />
+          <FieldError id="c-terms-error" message={err("offer.terms")} />
         </div>
         <div className="flex flex-col gap-2">
           <Label htmlFor="c-start">Starts</Label>
-          <Input id="c-start" type="date" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} />
+          <Input id="c-start" type="date" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} aria-invalid={Boolean(err("offer.starts_at"))} aria-describedby="c-start-error" />
+          <FieldError id="c-start-error" message={err("offer.starts_at")} />
         </div>
         <div className="flex flex-col gap-2">
           <Label htmlFor="c-end">Ends</Label>
@@ -623,7 +652,19 @@ function ReviewForm({ detail, onDone }: { detail: CandidateDetail; onDone: () =>
       {formError ? (
         <div role="alert" className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
           <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          {formError}
+          <div className="flex flex-col gap-2">
+            <p>{formError}</p>
+            {problems.length > 0 ? (
+              <>
+                <p className="font-medium">Fix the following, then try again. Your edits are kept.</p>
+                <ul className="flex list-disc flex-col gap-1 pl-4">
+                  {problems.map((problem, index) => (
+                    <li key={`${problem.key}-${problem.field ?? ""}-${index}`}>{problem.reason}</li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
