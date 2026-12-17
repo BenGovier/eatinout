@@ -1,8 +1,9 @@
 "use client"
 
 import { useState, type ChangeEvent, type FormEvent } from "react"
-import { CheckCircle2, Loader2 } from "lucide-react"
+import { ArrowRight, Loader2 } from "lucide-react"
 import { ContactHoneypot } from "@/components/contact/contact-honeypot"
+import styles from "@/components/contact/contact-form.module.css"
 import { contactEnquirySchema, ENQUIRY_TYPE_LABELS } from "@/lib/contact/contact-enquiry"
 
 export interface ContactPrefill {
@@ -21,7 +22,7 @@ const TOPICS: { value: Topic; label: string }[] = [
 const CALENDLY_URL = "https://calendly.com/nandani-antheminfotech/new-meeting"
 
 const inputClass =
-  "h-12 w-full rounded-lg border border-[#DADDE2] bg-white px-4 text-base text-[#20242B] outline-none transition-[border-color,box-shadow] placeholder:text-[#9AA0A8] focus:border-[#20242B] focus:ring-4 focus:ring-[#20242B]/10 read-only:bg-[#F0F1F3] read-only:text-[#5D636C] aria-[invalid=true]:border-[#EB221C] aria-[invalid=true]:ring-[#EB221C]/10"
+  "h-14 w-full rounded-xl border border-[#E1E3E7] bg-white px-4 text-base text-[#20242B] outline-none transition-[border-color,box-shadow,background-color] duration-200 ease-out placeholder:text-[#9AA0A8] hover:border-[#C9CDD3] focus:border-[#20242B] focus:shadow-[0_0_0_4px_rgb(32_36_43_/_0.08)] read-only:bg-[#F5F6F7] read-only:text-[#5D636C] aria-[invalid=true]:border-[#EB221C] aria-[invalid=true]:shadow-[0_0_0_4px_rgb(235_34_28_/_0.1)] motion-reduce:transition-none"
 
 interface FieldProps {
   id: FieldName
@@ -39,12 +40,12 @@ function Field({ id, label, error, hint, children }: FieldProps) {
       </label>
       {children}
       {hint && !error ? (
-        <p id={`${id}-hint`} className="text-sm text-[#5D636C]">
+        <p id={`${id}-hint`} className="self-end text-xs tabular-nums text-[#8A9099]">
           {hint}
         </p>
       ) : null}
       {error ? (
-        <p id={`${id}-error`} className="text-sm font-medium text-[#C21A15]">
+        <p id={`${id}-error`} className={`${styles.reveal} text-sm font-medium text-[#C21A15]`}>
           {error}
         </p>
       ) : null}
@@ -139,17 +140,33 @@ export function ContactForm({ prefill }: { prefill: ContactPrefill | null }) {
 
   if (sent) {
     return (
-      <section
-        aria-live="polite"
-        className="flex flex-col gap-4 rounded-xl border border-[#E3E5E8] bg-white p-6 shadow-sm sm:p-8"
-      >
-        <CheckCircle2 className="h-8 w-8 text-[#176B4D]" aria-hidden="true" />
-        <h2 className="text-balance text-2xl font-bold tracking-tight">Message sent</h2>
-        <p className="leading-relaxed text-[#5D636C]">
+      <section aria-live="polite" className={`${styles.reveal} flex flex-col gap-5 py-2`}>
+        <svg viewBox="0 0 52 52" className="h-14 w-14" aria-hidden="true">
+          <circle
+            cx="26"
+            cy="26"
+            r="24"
+            fill="none"
+            stroke="#EB221C"
+            strokeWidth="3"
+            className={styles.checkCircle}
+          />
+          <path
+            d="M15 27l7 7 15-16"
+            fill="none"
+            stroke="#20242B"
+            strokeWidth="3.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={styles.checkMark}
+          />
+        </svg>
+        <h2 className="text-balance text-3xl font-extrabold tracking-tight text-[#20242B]">Message sent</h2>
+        <p className="text-pretty text-lg leading-relaxed text-[#5D636C]">
           Thanks, we&apos;ve got it. We&apos;ll reply to <span className="font-semibold text-[#20242B]">{sent.email}</span>.
         </p>
         {sent.reference ? (
-          <p className="rounded-lg bg-[#F0F1F3] px-4 py-3 text-sm leading-relaxed">
+          <p className="border-l-2 border-[#EB221C] py-1 pl-4 text-sm leading-relaxed text-[#20242B]">
             Your reference is <span className="font-mono font-semibold">{sent.reference}</span>. Quote it if you
             email us about this.
           </p>
@@ -173,10 +190,10 @@ export function ContactForm({ prefill }: { prefill: ContactPrefill | null }) {
       noValidate
       onSubmit={handleSubmit}
       aria-busy={submitting}
-      className="flex flex-col gap-5 rounded-xl border border-[#E3E5E8] bg-white p-6 shadow-sm sm:p-8"
+      className="flex flex-col gap-6"
     >
       {prefill ? (
-        <p className="rounded-lg bg-[#F0F1F3] px-4 py-3 text-sm leading-relaxed text-[#5D636C]">
+        <p className="text-sm leading-relaxed text-[#5D636C]">
           Signed in as <span className="font-semibold text-[#20242B]">{prefill.email}</span>. We&apos;ll link this
           message to your account.
         </p>
@@ -294,26 +311,35 @@ export function ContactForm({ prefill }: { prefill: ContactPrefill | null }) {
       <ContactHoneypot value={values.website} onChange={update} />
 
       {formError ? (
-        <p role="alert" className="rounded-lg border border-[#F5C2C0] bg-[#FDF1F0] px-4 py-3 text-sm font-medium text-[#C21A15]">
+        <p role="alert" className={`${styles.reveal} border-l-2 border-[#EB221C] py-1 pl-4 text-sm font-medium text-[#C21A15]`}>
           {formError}
         </p>
       ) : null}
 
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4 pt-2">
         <button
           type="submit"
           disabled={submitting}
-          className="flex h-12 items-center justify-center gap-2 rounded-lg bg-[#20242B] px-8 text-base font-semibold text-white transition-[background-color,transform] hover:bg-[#2E333C] active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#20242B] focus-visible:ring-offset-2 disabled:opacity-60"
+          className="group relative flex h-14 w-full items-center justify-center gap-2 overflow-hidden rounded-xl bg-[#20242B] px-8 text-base font-semibold text-white transition-[background-color,transform] duration-200 hover:bg-[#2E333C] active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#20242B] focus-visible:ring-offset-2 disabled:cursor-progress motion-reduce:transition-none"
         >
-          {submitting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
-          {submitting ? "Sending…" : "Send message"}
+          {submitting ? (
+            <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          ) : null}
+          <span>{submitting ? "Sending…" : "Send message"}</span>
+          {submitting ? null : (
+            <ArrowRight
+              className="h-5 w-5 transition-transform duration-200 group-hover:translate-x-1 motion-reduce:transition-none"
+              aria-hidden="true"
+            />
+          )}
+          {submitting ? <span className={styles.sendingBar} aria-hidden="true" /> : null}
         </button>
         {isRestaurant ? (
           <a
             href={CALENDLY_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-sm font-semibold underline underline-offset-4 hover:no-underline"
+            className="self-center text-sm font-semibold text-[#20242B] underline underline-offset-4 hover:no-underline"
           >
             Or book a call with our team
           </a>
