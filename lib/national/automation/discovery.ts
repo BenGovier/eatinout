@@ -176,7 +176,8 @@ export type ManualScanResult =
   /** Offers paused after two consecutive complete checks did not find them. */
   withdrawn?: number
   /** Offers paused because they could not be verified for 72 hours. */
-  unverified?: number
+  /** Live offers whose verification went stale this run: flagged for review and rescanned, not hidden. */
+  verificationFlagged?: number
   stoppedForTime?: boolean
       autoPublicationEnabled?: boolean
       /** Live offers renewed from fresh evidence, and renewals sent for manual review. */
@@ -516,15 +517,17 @@ async function runScan(
     }
 
     let expired = 0
-    let unverified = 0
-    if (lifecycleMonitoring) {
+    let verificationFlagged = 0
+    // Store-wide sweeps run only on scheduled runs, so scanning one merchant never changes another merchant's offers.
+    // A stale verification only opens a review task and brings the rescan forward; it never hides an offer.
+    if (lifecycleMonitoring && options.trigger === "scheduled") {
       const { data, error } = await db.rpc("national_automation_expire_offers", { p_limit: 200 })
       if (error) console.error("[national-automation] expiry_failed", { code: error.code, message: error.message })
       else expired = Array.isArray(data) ? data.length : 0
-      const stale = await db.rpc("national_automation_pause_unverified", { p_limit: 200 })
+      const stale = await db.rpc("national_automation_flag_unverified", { p_limit: 200 })
       if (stale.error) {
         console.error("[national-automation] unverified_sweep_failed", { code: stale.error.code, message: stale.error.message })
-      } else unverified = Array.isArray(stale.data) ? stale.data.length : 0
+      } else verificationFlagged = Array.isArray(stale.data) ? stale.data.length : 0
     }
 
     finalStatus = "completed"
@@ -536,7 +539,7 @@ async function runScan(
       automation,
       expired,
       withdrawn,
-      unverified,
+      verificationFlagged,
       stoppedForTime,
       autoPublicationEnabled: Boolean(autoDeps),
       renewal,
