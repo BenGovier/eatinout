@@ -242,7 +242,14 @@ export type DashboardTask = {
   created_at: string
 }
 
-export type ReviewItemKind = "hidden" | "deadline_soon" | "renewal_review" | "scan_failed" | "classification_review" | "setup"
+export type ReviewItemKind =
+  | "hidden"
+  | "deadline_soon"
+  | "renewal_review"
+  | "verification_review"
+  | "scan_failed"
+  | "classification_review"
+  | "setup"
 
 export type ReviewItem = {
   key: string
@@ -319,6 +326,25 @@ export function buildReviewDashboard(input: DashboardInput, now: Date) {
     const undated = !offer.ends_at
     if (
       offer.publication_status === "paused" &&
+      offer.lifecycle_paused_reason === "unverified" &&
+      (!offer.updated_at || new Date(offer.updated_at).getTime() >= hiddenSince)
+    ) {
+      items.push({
+        key: `hidden:${offer.id}`,
+        kind: "hidden",
+        priority: 0,
+        brandId: offer.brand_id,
+        brandName: nameOf(offer.brand_id),
+        title: offer.title?.trim() || "Untitled offer",
+        detail:
+          "Hidden by the former 72-hour verification rule, which no longer pauses offers. Republish it if it is still running.",
+        dueAt: deadline,
+        offerId: offer.id,
+      })
+      continue
+    }
+    if (
+      offer.publication_status === "paused" &&
       (offer.lifecycle_paused_reason === "expired" || offer.lifecycle_paused_reason === "review_overdue") &&
       (!offer.updated_at || new Date(offer.updated_at).getTime() >= hiddenSince)
     ) {
@@ -369,6 +395,24 @@ export function buildReviewDashboard(input: DashboardInput, now: Date) {
         brandName: nameOf(task.brand_id),
         title: (task.offer_id && offerTitle.get(task.offer_id)) || "Offer categories",
         detail: "Automatic categorisation failed after three retries. Choose this offer's categories in the editor.",
+        dueAt: task.created_at,
+        offerId: task.offer_id ?? undefined,
+        taskId: task.id,
+      })
+      continue
+    }
+    if (task.kind === "verification_review") {
+      const verified = typeof task.detail?.last_verified_at === "string" ? task.detail.last_verified_at : null
+      items.push({
+        key: `task:${task.id}`,
+        kind: "verification_review",
+        priority: 2,
+        brandId: task.brand_id,
+        brandName: nameOf(task.brand_id),
+        title: (task.offer_id && offerTitle.get(task.offer_id)) || "Verification check",
+        detail: `Not confirmed by a complete scan ${
+          verified ? `since ${formatWhen(verified, now)}` : "yet"
+        }. A rescan has been requested. The offer stays live until its expiry or review deadline.`,
         dueAt: task.created_at,
         offerId: task.offer_id ?? undefined,
         taskId: task.id,
@@ -481,6 +525,7 @@ export function buildReviewDashboard(input: DashboardInput, now: Date) {
       hidden: items.filter((i) => i.kind === "hidden").length,
       deadlineSoon: items.filter((i) => i.kind === "deadline_soon").length,
       renewalReview: items.filter((i) => i.kind === "renewal_review").length,
+      verificationReview: items.filter((i) => i.kind === "verification_review").length,
       scanFailed: items.filter((i) => i.kind === "scan_failed").length,
       classificationReview: items.filter((i) => i.kind === "classification_review").length,
       setup: items.filter((i) => i.kind === "setup").length,
