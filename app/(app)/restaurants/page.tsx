@@ -33,6 +33,11 @@ import { Badge } from "@/components/ui/badge"
 import { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { useScrollPreservation } from "@/hooks/use-scroll-preservation"
+import {
+  DISCOVERY_TAB_STORAGE_KEY,
+  resolveDiscoveryTab,
+  withDiscoveryTab,
+} from "@/lib/restaurants/discovery-tab-url"
 import { RestaurantListingCard } from "@/components/RestaurantListingCard"
 import { CategorySection } from "@/components/CategorySection"
 import { CategoryCarousel } from "@/components/CategoryCarousel"
@@ -314,18 +319,31 @@ export default function RestaurantsPage() {
 
   const [activeTab, setActiveTab] = useState<DiscoveryTab>("chains")
   const activeTabRef = useRef<DiscoveryTab>("chains")
-  useEffect(() => {
-    const saved = sessionStorage.getItem("restaurantsDiscoveryTab")
-    if (saved === "chains" || saved === "independent") {
-      activeTabRef.current = saved
-      setActiveTab(saved)
-    }
-  }, [])
-  const selectTab = useCallback((tab: DiscoveryTab) => {
+  const applyTab = useCallback((tab: DiscoveryTab) => {
     activeTabRef.current = tab
     setActiveTab(tab)
-    sessionStorage.setItem("restaurantsDiscoveryTab", tab)
+    sessionStorage.setItem(DISCOVERY_TAB_STORAGE_KEY, tab)
+    const { pathname, search, hash } = window.location
+    const next = withDiscoveryTab({ pathname, search, hash }, tab)
+    if (next !== `${pathname}${search}${hash}`) {
+      // Replace rather than push: switching tabs is not a navigation, so Back still leaves the page.
+      window.history.replaceState(window.history.state, "", next)
+    }
   }, [])
+  useEffect(() => {
+    const syncFromUrl = () => {
+      const { search, hash } = window.location
+      applyTab(resolveDiscoveryTab({ search, hash, saved: sessionStorage.getItem(DISCOVERY_TAB_STORAGE_KEY) }))
+    }
+    syncFromUrl()
+    window.addEventListener("popstate", syncFromUrl)
+    window.addEventListener("pageshow", syncFromUrl)
+    return () => {
+      window.removeEventListener("popstate", syncFromUrl)
+      window.removeEventListener("pageshow", syncFromUrl)
+    }
+  }, [applyTab])
+  const selectTab = applyTab
 
   // True once the first restaurant fetch has resolved. Used to ensure the
   // full-screen branded loader only appears on initial load, never on filter changes.
