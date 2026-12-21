@@ -226,3 +226,92 @@
   animation: scroll-text 10s linear infinite;
   display: inline-block;
 }
+
+/*
+ * Admin portal theme (light only). Scoped to `.admin-theme`, so customer pages keep the
+ * default tokens above. `body:has(.admin-theme)` lets portalled dialogs, sheets, dropdowns
+ * and tooltips — which render directly under <body> — inherit the same tokens while an
+ * admin page is mounted.
+ */
+@layer base {
+  .admin-theme,
+  body:has(.admin-theme) {
+    color-scheme: light;
+
+    --background: 0 0% 100%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+    --primary: 222 47% 11%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 220 33% 96%;
+    --secondary-foreground: 222 47% 11%;
+    --muted: 220 33% 96%;
+    --muted-foreground: 215 19% 35%;
+    --accent: 220 33% 95%;
+    --accent-foreground: 222 47% 11%;
+    --destructive: 350 96% 43%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 32% 91%;
+    --input: 214 32% 86%;
+    --ring: 221 83% 53%;
+    --radius: 0.5rem;
+
+    --admin-workspace: 220 38% 97%;
+    --admin-surface: 0 0% 100%;
+
+    --admin-sidebar: 222 47% 11%;
+    --admin-sidebar-foreground: 213 27% 84%;
+    --admin-sidebar-muted: 215 20% 65%;
+    --admin-sidebar-accent: 217 33% 17%;
+    --admin-sidebar-active: 0 0% 100%;
+    --admin-sidebar-border: 217 33% 17%;
+    --admin-sidebar-ring: 213 94% 68%;
+
+    --admin-brand: 350 96% 43%;
+    --admin-brand-soft: 350 100% 97%;
+    --admin-info: 221 83% 53%;
+    --admin-info-soft: 214 100% 97%;
+    --admin-info-foreground: 224 76% 40%;
+    --admin-success: 161 94% 30%;
+    --admin-success-soft: 152 81% 96%;
+    --admin-success-foreground: 163 94% 22%;
+    --admin-warning: 32 95% 44%;
+    --admin-warning-soft: 48 100% 96%;
+    --admin-warning-foreground: 26 90% 32%;
+    --admin-danger: 350 96% 43%;
+    --admin-danger-soft: 350 100% 97%;
+    --admin-danger-foreground: 350 90% 36%;
+
+    --admin-topbar-height: 3.5rem;
+    --admin-gutter: 1rem;
+  }
+
+  .admin-theme {
+    --admin-sidebar-width: 16rem;
+  }
+
+  .admin-theme[data-sidebar-state="collapsed"] {
+    --admin-sidebar-width: 4.5rem;
+  }
+
+  body:has(.admin-theme) {
+    background-color: hsl(var(--admin-workspace));
+  }
+
+  @media (min-width: 768px) {
+    .admin-theme,
+    body:has(.admin-theme) {
+      --admin-gutter: 1.5rem;
+    }
+  }
+
+  @media (min-width: 1440px) {
+    .admin-theme,
+    body:has(.admin-theme) {
+      --admin-gutter: 2rem;
+    }
+  }
+}

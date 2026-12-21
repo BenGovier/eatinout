@@ -179,7 +179,8 @@ export async function PUT(
             await sendEmail(
               user.email,
               "Your Restaurant Has Been Approved!",
-              emailHtml
+              emailHtml,
+              { saveToSentItems: true, idempotencyKey: `restaurant-approved/${restaurant._id}` }
             );
 
             console.log(`Approval email sent to ${user.email}`);

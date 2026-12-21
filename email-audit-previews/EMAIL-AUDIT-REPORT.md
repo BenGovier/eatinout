@@ -9,7 +9,7 @@
 
 ## CRITICAL FINDINGS (flag to director before go-live)
 
-1. **Hardcoded SMTP credentials committed in source.** The mailbox login and password appear in plaintext in **three** files: `lib/sendEmail.ts`, `app/api/send-contact-email/route.ts`, and `app/api/restaurant/request-email-change/route.ts` (`user: "Info@eatinout.com"`, `pass: "ChopsY123!"`). This password is exposed to anyone with repository access and should be rotated and moved to environment variables immediately.
+1. **Hardcoded SMTP credentials committed in source.** The mailbox login and password appear in plaintext in **three** files: `lib/sendEmail.ts`, `app/api/send-contact-email/route.ts`, and `app/api/restaurant/request-email-change/route.ts` (`user: "Info@eatinout.com"`, `pass: "[REDACTED – rotate in Microsoft 365]"`). This password is exposed to anyone with repository access and should be rotated and moved to environment variables immediately.
 2. **Sender identity is inconsistent.** Most mail sends as `"Eatinout" <Info@eatinout.com>`, but the OTP email sends as `"EatinOut Info" <Info@eatinout.com>`.
 3. **Placeholder / broken links in customer templates.** The shared email layout footer uses `href="#"` for social and legal links, and the logo image is commented out, so no brand logo renders in any templated email.
 4. **Two emails bypass the shared template system** (OTP verification and the contact-form email are hand-built HTML strings), so they do not share branding, footer, or unsubscribe treatment with the rest.

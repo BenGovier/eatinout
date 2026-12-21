@@ -441,7 +441,8 @@ export async function POST(req: Request) {
       await sendEmail(
         "offers@eatinout.com",
         "New Offer Submission",
-        emailHtml
+        emailHtml,
+        { idempotencyKey: `offer-submission/${newOfferId}` }
       );
 
       console.log("✅ New offer submission email sent successfully");

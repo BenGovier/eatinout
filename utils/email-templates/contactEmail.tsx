@@ -1,3 +1,5 @@
+import { escapeHtml } from "@/lib/mail/escape-html";
+
 interface ContactEmailProps {
   type: "restaurant" | "user";
   name: string;
@@ -43,16 +45,16 @@ export function getContactEmailHTML({
             ${
               type === "restaurant"
                 ? `
-                  <p><strong>Restaurant/Venue Name:</strong> ${restaurantName || "N/A"}</p>
-                  <p><strong>Contact Name:</strong> ${name}</p>
-                  <p><strong>Email:</strong> ${email}</p>
-                  <p><strong>Phone:</strong> ${phone || "N/A"}</p>
-                  <p><strong>Location:</strong> ${location || "N/A"}</p>
+                  <p><strong>Restaurant/Venue Name:</strong> ${escapeHtml(restaurantName || "N/A")}</p>
+                  <p><strong>Contact Name:</strong> ${escapeHtml(name)}</p>
+                  <p><strong>Email:</strong> ${escapeHtml(email)}</p>
+                  <p><strong>Phone:</strong> ${escapeHtml(phone || "N/A")}</p>
+                  <p><strong>Location:</strong> ${escapeHtml(location || "N/A")}</p>
                 `
                 : `
-                  <p><strong>Name:</strong> ${name}</p>
-                  <p><strong>Email:</strong> ${email}</p>
-                  <p><strong>Enquiry Type:</strong> ${enquiryType || "N/A"}</p>
+                  <p><strong>Name:</strong> ${escapeHtml(name)}</p>
+                  <p><strong>Email:</strong> ${escapeHtml(email)}</p>
+                  <p><strong>Enquiry Type:</strong> ${escapeHtml(enquiryType || "N/A")}</p>
                 `
             }
           </div>
@@ -60,7 +62,7 @@ export function getContactEmailHTML({
           <!-- Message -->
           <div style="background-color:#fff3cd; padding:16px; border-radius:8px; border:1px solid #ffeeba; margin-bottom:24px;">
             <p style="margin:0;"><strong>Message:</strong></p>
-            <p style="margin:8px 0 0; color:#333333; white-space:pre-wrap;">${message}</p>
+            <p style="margin:8px 0 0; color:#333333; white-space:pre-wrap;">${escapeHtml(message)}</p>
           </div>
         </div>
       </div>

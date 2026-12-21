@@ -51,7 +51,8 @@ export async function POST(req: Request) {
       <p style="font-size: 12px; color: #9ca3af;">&copy; ${new Date().getFullYear()} EatinOut. All rights reserved.</p>
     </div>
   </div>
-  `
+  `,
+      { fromName: "EatinOut Info" },
     );
 
     return NextResponse.json({ success: true, message: "OTP sent" });

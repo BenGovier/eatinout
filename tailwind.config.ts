@@ -53,6 +53,44 @@ const config = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        // Admin portal palette. The variables are only defined inside `.admin-theme` (see globals.css).
+        admin: {
+          workspace: "hsl(var(--admin-workspace) / <alpha-value>)",
+          surface: "hsl(var(--admin-surface) / <alpha-value>)",
+          sidebar: {
+            DEFAULT: "hsl(var(--admin-sidebar) / <alpha-value>)",
+            foreground: "hsl(var(--admin-sidebar-foreground) / <alpha-value>)",
+            muted: "hsl(var(--admin-sidebar-muted) / <alpha-value>)",
+            accent: "hsl(var(--admin-sidebar-accent) / <alpha-value>)",
+            active: "hsl(var(--admin-sidebar-active) / <alpha-value>)",
+            border: "hsl(var(--admin-sidebar-border) / <alpha-value>)",
+            ring: "hsl(var(--admin-sidebar-ring) / <alpha-value>)",
+          },
+          brand: {
+            DEFAULT: "hsl(var(--admin-brand) / <alpha-value>)",
+            soft: "hsl(var(--admin-brand-soft) / <alpha-value>)",
+          },
+          info: {
+            DEFAULT: "hsl(var(--admin-info) / <alpha-value>)",
+            soft: "hsl(var(--admin-info-soft) / <alpha-value>)",
+            foreground: "hsl(var(--admin-info-foreground) / <alpha-value>)",
+          },
+          success: {
+            DEFAULT: "hsl(var(--admin-success) / <alpha-value>)",
+            soft: "hsl(var(--admin-success-soft) / <alpha-value>)",
+            foreground: "hsl(var(--admin-success-foreground) / <alpha-value>)",
+          },
+          warning: {
+            DEFAULT: "hsl(var(--admin-warning) / <alpha-value>)",
+            soft: "hsl(var(--admin-warning-soft) / <alpha-value>)",
+            foreground: "hsl(var(--admin-warning-foreground) / <alpha-value>)",
+          },
+          danger: {
+            DEFAULT: "hsl(var(--admin-danger) / <alpha-value>)",
+            soft: "hsl(var(--admin-danger-soft) / <alpha-value>)",
+            foreground: "hsl(var(--admin-danger-foreground) / <alpha-value>)",
+          },
+        },
       },
       borderRadius: {
         lg: "var(--radius)",
