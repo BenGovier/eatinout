@@ -271,6 +271,7 @@ const LATER_MIGRATIONS = [
   "20261213120000_national_merchant_pages.sql",
   "20261214120000_national_image_transcriptions.sql",
   "20261215120000_national_merchant_management.sql",
+  "20261220120000_national_lifecycle_stale_verification.sql",
 ]
 const EVENT_COLUMNS_SEED = `alter table public.national_offer_events add column event_type text, add column offer_id text,
   add column user_id text, add column event_key text, add column occurred_at timestamptz not null default now();`
