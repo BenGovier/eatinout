@@ -4,14 +4,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
-import { Utensils, List, Wallet, User, LogOut, Map, Phone } from "lucide-react";
+import { Utensils, Wallet, User, LogOut, Map, Phone } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { useAuth } from "@/context/auth-context";
 
 const navItems = [
   { href: "/restaurants", label: "Restaurants" },
   { href: "/map", label: "Map", isPublic: true },
-  { href: "/categories", label: "Categories" },
   { href: "/wallet", label: "Wallet" },
   { href: "/account/contact", label: "Contact" },
 ];
@@ -124,7 +123,6 @@ export function PublicNav({ isAuthenticated }: { isAuthenticated: boolean }) {
             switch(item.href) {
               case '/restaurants': IconComponent = <Utensils />; break;
               case '/map': IconComponent = <Map />; break;
-              case '/categories': IconComponent = <List />; break;
               case '/wallet': IconComponent = <Wallet />; break;
               case '/account/contact': IconComponent = <Phone />; break;
               default: IconComponent = <span>{item.label}</span>;

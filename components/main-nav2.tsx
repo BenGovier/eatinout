@@ -10,7 +10,6 @@ import { signOut } from "next-auth/react";
 const navItems = [
   { href: "/restaurants", label: "Restaurants" },
   { href: "/map", label: "Map" },
-  { href: "/categories", label: "Categories" },
   { href: "/wallet", label: "Wallet" },
   { href: "/account/contact", label: "Contact" },
 ];

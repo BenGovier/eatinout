@@ -73,6 +73,15 @@ const nextConfig = {
   experimental: {
     webpackBuildWorker: false, // ❌ CHANGED to false
   },
+  async redirects() {
+    return [
+      {
+        source: '/categories',
+        destination: '/restaurants',
+        permanent: true,
+      },
+    ]
+  },
 }
 
 if (userConfig) {
