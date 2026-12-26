@@ -17,6 +17,7 @@ import {
 import { SOCIAL_SIGNUP_COOKIE } from "@/lib/social-signup";
 import { buildMarketingConsentFields } from "@/lib/marketing-consent";
 import { MOBILE_NUMBER_ERROR, normalizeOptionalMobile } from "@/lib/mobile-number";
+import { validateSurname } from "@/lib/person-name";
 import { CONSENT_COOKIE, hasAnalyticsConsent } from "@/lib/consent";
 import { VISITOR_COOKIE, recordVerifiedRegistration } from "@/lib/national/merchant-events";
 
@@ -61,8 +62,7 @@ export async function POST(req: NextRequest) {
 
     if (
       !isNonEmptyString(firstName) ||
-      // Free accounts don't ask for a last name; it is stored as empty text.
-      (lastName !== undefined && lastName !== null && typeof lastName !== "string") ||
+      !isNonEmptyString(lastName) ||
       !isNonEmptyString(email) ||
       typeof password !== "string" ||
       password.length === 0 ||
@@ -97,7 +97,14 @@ export async function POST(req: NextRequest) {
     }
 
     const trimmedFirstName = firstName.trim();
-    const trimmedLastName = typeof lastName === "string" ? lastName.trim().slice(0, 255) : "";
+    const surname = validateSurname(lastName);
+    if (!surname.ok) {
+      return NextResponse.json(
+        { success: false, message: surname.message },
+        { status: 400 }
+      );
+    }
+    const trimmedLastName = surname.value;
     const trimmedZipCode = zipCode.trim();
     const trimmedMobile = normalizedMobile;
     // Same normalisation as the existing registration endpoint, plus trim

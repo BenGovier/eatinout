@@ -9,6 +9,7 @@ import { EmailOtpStep } from "@/components/auth/email-otp-step"
 import { MembershipSelector, type BillingOption, type MembershipPlan } from "@/components/auth/membership-selector"
 import { passwordByteLength, requestEmailCode } from "@/lib/email-verification-client"
 import { MOBILE_NUMBER_ERROR, normalizeOptionalMobile } from "@/lib/mobile-number"
+import { validateSurname } from "@/lib/person-name"
 import { trackBigBrandsEvent } from "@/lib/national/track-client"
 import { getSafeReturnUrl } from "@/lib/safe-return-url"
 
@@ -150,9 +151,14 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
     setFormError(null)
     setSubmitAttempted(true)
     const trimmedEmail = email.trim().toLowerCase()
-    const missingPremiumField = isPremium && !lastName.trim()
-    if (!firstName.trim() || !trimmedEmail || !password || !confirmPassword || !zipCode.trim() || missingPremiumField) {
+    if (!firstName.trim() || !lastName.trim() || !trimmedEmail || !password || !confirmPassword || !zipCode.trim()) {
       setFormError("Please fill in all required fields.")
+      return
+    }
+    const surname = validateSurname(lastName)
+    if (!surname.ok) {
+      setFormError(surname.message)
+      document.getElementById("join-last-name")?.focus()
       return
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
@@ -195,7 +201,7 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
   const registerAccount = async (verificationPass: string) => {
     const details = {
       firstName: firstName.trim(),
-      lastName: isPremium ? lastName.trim() : "",
+      lastName: lastName.trim(),
       email,
       password,
       confirmPassword,
@@ -299,7 +305,7 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
             )}
 
             <form onSubmit={handleDetailsSubmit} className="flex flex-col gap-3.5" noValidate>
-              <div className={isPremium ? "grid grid-cols-2 gap-3" : "flex flex-col"}>
+              <div className="grid grid-cols-2 gap-3">
                 <Field id="join-first-name" label="First name">
                   <input
                     id="join-first-name"
@@ -311,19 +317,17 @@ export function JoinForm({ returnUrl, explicitReturnUrl, initialPlan, priceId, s
                     required
                   />
                 </Field>
-                {isPremium && (
-                  <Field id="join-last-name" label="Last name">
-                    <input
-                      id="join-last-name"
-                      autoComplete="family-name"
-                      value={lastName}
-                      onChange={(e) => setLastName(e.target.value)}
-                      className={inputClassName}
-                      maxLength={255}
-                      required
-                    />
-                  </Field>
-                )}
+                <Field id="join-last-name" label="Surname">
+                  <input
+                    id="join-last-name"
+                    autoComplete="family-name"
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    className={inputClassName}
+                    maxLength={255}
+                    required
+                  />
+                </Field>
               </div>
 
               <Field id="join-email" label="Email address">

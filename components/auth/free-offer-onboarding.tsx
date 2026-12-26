@@ -9,6 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { EmailOtpStep } from "@/components/auth/email-otp-step"
 import { MerchantLogo } from "@/components/national/big-brand-merchant-card"
 import { passwordByteLength, requestEmailCode } from "@/lib/email-verification-client"
+import { validateSurname } from "@/lib/person-name"
 import { trackBigBrandsEvent } from "@/lib/national/track-client"
 import { getSafeReturnUrl } from "@/lib/safe-return-url"
 
@@ -52,6 +53,7 @@ export function FreeOfferOnboarding({ offer, returnUrl }: Props) {
   const [completed, setCompleted] = useState(false)
 
   const [firstName, setFirstName] = useState("")
+  const [lastName, setLastName] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
@@ -109,6 +111,11 @@ export function FreeOfferOnboarding({ offer, returnUrl }: Props) {
 
     if (step === "name") {
       if (!firstName.trim()) return setError("Please enter your first name.")
+      const surname = validateSurname(lastName)
+      if (!surname.ok) {
+        document.getElementById("onboard-last-name")?.focus()
+        return setError(surname.message)
+      }
       return next()
     }
     if (step === "email") {
@@ -155,7 +162,7 @@ export function FreeOfferOnboarding({ offer, returnUrl }: Props) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           firstName: firstName.trim(),
-          lastName: "",
+          lastName: lastName.trim(),
           email,
           password,
           confirmPassword,
@@ -264,23 +271,48 @@ export function FreeOfferOnboarding({ offer, returnUrl }: Props) {
                   {step === "name" && (
                     <QuestionField
                       id="onboard-first-name"
-                      title="What should we call you?"
-                      hint="Just your first name is fine."
+                      title="What's your name?"
+                      hint="Your first name and surname."
                       error={error}
                     >
-                      <input
-                        ref={fieldRef}
-                        id="onboard-first-name"
-                        name="given-name"
-                        autoComplete="given-name"
-                        enterKeyHint="next"
-                        value={firstName}
-                        onChange={(e) => setFirstName(e.target.value)}
-                        maxLength={255}
-                        className={inputClassName}
-                        aria-invalid={Boolean(error)}
-                        aria-describedby="onboard-first-name-hint onboard-error"
-                      />
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="flex flex-col gap-1.5">
+                          <span className="text-sm font-medium text-[#20242B]" aria-hidden="true">
+                            First name
+                          </span>
+                          <input
+                            ref={fieldRef}
+                            id="onboard-first-name"
+                            name="given-name"
+                            autoComplete="given-name"
+                            enterKeyHint="next"
+                            value={firstName}
+                            onChange={(e) => setFirstName(e.target.value)}
+                            maxLength={255}
+                            className={inputClassName}
+                            aria-label="First name"
+                            aria-invalid={Boolean(error) && !firstName.trim()}
+                            aria-describedby="onboard-first-name-hint onboard-error"
+                          />
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                          <label htmlFor="onboard-last-name" className="text-sm font-medium text-[#20242B]">
+                            Surname
+                          </label>
+                          <input
+                            id="onboard-last-name"
+                            name="family-name"
+                            autoComplete="family-name"
+                            enterKeyHint="next"
+                            value={lastName}
+                            onChange={(e) => setLastName(e.target.value)}
+                            maxLength={255}
+                            className={inputClassName}
+                            aria-invalid={Boolean(error) && Boolean(firstName.trim())}
+                            aria-describedby="onboard-first-name-hint onboard-error"
+                          />
+                        </div>
+                      </div>
                     </QuestionField>
                   )}
 

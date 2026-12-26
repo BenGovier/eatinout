@@ -8,6 +8,7 @@ import dotenv from "dotenv";
 import Stripe from "stripe";
 import { buildMarketingConsentFields } from "@/lib/marketing-consent";
 import { MOBILE_NUMBER_ERROR, normalizeOptionalMobile } from "@/lib/mobile-number";
+import { validateSurname } from "@/lib/person-name";
 import { CONSENT_COOKIE, hasAnalyticsConsent } from "@/lib/consent";
 import { VISITOR_COOKIE, recordVerifiedRegistration } from "@/lib/national/merchant-events";
 import {
@@ -110,7 +111,14 @@ export async function POST(req: NextRequest) {
     }
 
     const trimmedFirstName = firstName.trim();
-    const trimmedLastName = lastName.trim();
+    const surname = validateSurname(lastName);
+    if (!surname.ok) {
+      return NextResponse.json(
+        { success: false, message: surname.message },
+        { status: 400 }
+      );
+    }
+    const trimmedLastName = surname.value;
     const trimmedZipCode = zipCode.trim();
     const trimmedMobile = normalizedMobile;
 
