@@ -26,13 +26,21 @@ export default function DashboardLayout({
     children: React.ReactNode
 }) {
     const router = useRouter()
-    const { user, authLoading, isAuthenticated } = useAuth()
+    const { user, authLoading, isAuthenticated, checkAuth } = useAuth()
     // Decided once from AuthProvider when the visitor arrives. A sign-in completed on
     // this page navigates itself, so the layout must not issue a competing redirect.
     const [arrival, setArrival] = useState<"pending" | "redirecting" | "form">("pending")
+    const [adminRechecked, setAdminRechecked] = useState(false)
 
     useEffect(() => {
         if (arrival !== "pending" || authLoading) return
+        // The admin gate sends staff here when their session has ended, while AuthProvider can
+        // still hold the earlier verdict. Re-verify once so stale state cannot bounce them back.
+        if (isAuthenticated && user?.role === "admin" && !adminRechecked) {
+            setAdminRechecked(true)
+            void checkAuth()
+            return
+        }
         const destination = isAuthenticated && user ? getSignedInDestination(user.role) : null
         if (destination) {
             setArrival("redirecting")
@@ -40,7 +48,7 @@ export default function DashboardLayout({
         } else {
             setArrival("form")
         }
-    }, [arrival, authLoading, isAuthenticated, user, router])
+    }, [arrival, authLoading, isAuthenticated, user, router, adminRechecked, checkAuth])
 
     // A slow check must not hide the form; signing in here replaces any pending verdict.
     useEffect(() => {
