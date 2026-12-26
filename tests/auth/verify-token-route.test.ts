@@ -25,6 +25,19 @@ vi.mock("@/lib/supabase/admin", () => {
   return { default: { from: () => chain } }
 })
 
+const staffState: { result: { ok: boolean; status?: number; code?: string }; calls: number } = {
+  result: { ok: true },
+  calls: 0,
+}
+
+vi.mock("@/lib/admin/guard", () => ({ liveGuardDeps: {} }))
+vi.mock("@/lib/admin/session", () => ({
+  resolveStaffToken: async () => {
+    staffState.calls += 1
+    return staffState.result
+  },
+}))
+
 let POST: (req: Request) => Promise<Response>
 
 beforeAll(async () => {
@@ -48,6 +61,51 @@ async function call() {
 beforeEach(() => {
   state.token = jwt.sign({ userId: "user-1" }, SECRET, { expiresIn: "1h" })
   state.lookup = { data: customerRow, error: null }
+  staffState.result = { ok: true }
+  staffState.calls = 0
+})
+
+describe("verify-token: admin accounts must hold a live staff session", () => {
+  const adminRow = { ...customerRow, role: "admin" }
+
+  it("a valid, code-verified staff session is accepted", async () => {
+    state.lookup = { data: adminRow, error: null }
+    const { status, body } = await call()
+    expect(status).toBe(200)
+    expect(body.user.role).toBe("admin")
+    expect(staffState.calls).toBe(1)
+  })
+
+  for (const code of ["sign_in_again", "session_ended", "no_token", "invalid_token"]) {
+    it(`a token the admin gate rejects (${code}) is 401, so sign-in shows the form instead of bouncing`, async () => {
+      state.lookup = { data: adminRow, error: null }
+      staffState.result = { ok: false, status: 401, code }
+      const { status, body } = await call()
+      expect(status).toBe(401)
+      expect(body.success).toBe(false)
+    })
+  }
+
+  it("suspended or unapproved staff are not reported as signed in", async () => {
+    state.lookup = { data: adminRow, error: null }
+    staffState.result = { ok: false, status: 403, code: "suspended" }
+    expect((await call()).status).toBe(401)
+  })
+
+  it("a staff-session lookup outage is 503, not a sign-out", async () => {
+    state.lookup = { data: adminRow, error: null }
+    staffState.result = { ok: false, status: 503, code: "unavailable" }
+    const { status, body } = await call()
+    expect(status).toBe(503)
+    expect(body.retryable).toBe(true)
+  })
+
+  it("customers and restaurants never consult the staff check", async () => {
+    await call()
+    state.lookup = { data: { ...customerRow, role: "restaurant" }, error: null }
+    await call()
+    expect(staffState.calls).toBe(0)
+  })
 })
 
 describe("verify-token: authenticated", () => {
