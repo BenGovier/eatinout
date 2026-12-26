@@ -6,6 +6,19 @@ import supabaseAdmin from "@/lib/supabase/admin";
 
 const JWT_SECRET = process.env.JWT_SECRET as string;
 
+// 401 means the credentials are definitively invalid; 503 means verification
+// could not be completed and the client must not treat the customer as signed out.
+function unauthenticated(error: string) {
+  return NextResponse.json({ success: false, error }, { status: 401 });
+}
+
+function verificationUnavailable() {
+  return NextResponse.json(
+    { success: false, retryable: true, error: "Unable to verify token. Please try again." },
+    { status: 503 }
+  );
+}
+
 export async function POST(request: Request) {
   try {
     // Retrieve the token directly from cookies
@@ -13,10 +26,12 @@ export async function POST(request: Request) {
     const token = cookieStore.get("auth_token")?.value;
 
     if (!token) {
-      return NextResponse.json({
-        success: false,
-        error: "Authorization token is missing or invalid",
-      });
+      return unauthenticated("Authorization token is missing or invalid");
+    }
+
+    if (!JWT_SECRET) {
+      console.error("Token verification error: JWT_SECRET is not configured");
+      return verificationUnavailable();
     }
 
     // Verify the token
@@ -24,10 +39,11 @@ export async function POST(request: Request) {
     try {
       decoded = jwt.verify(token, JWT_SECRET) as { userId: string };
     } catch {
-      return NextResponse.json({
-        success: false,
-        error: "Invalid or expired token",
-      });
+      return unauthenticated("Invalid or expired token");
+    }
+
+    if (!decoded || typeof decoded.userId !== "string" || !decoded.userId) {
+      return unauthenticated("Invalid or expired token");
     }
 
     // Get user details
@@ -36,13 +52,15 @@ export async function POST(request: Request) {
       .select("subscription_status, is_trialing, role, email, first_name, last_name")
       .eq("id", decoded.userId)
       .maybeSingle();
-    if (userError) throw new Error(userError.message);
 
+    if (userError) {
+      console.error("Token verification error: user lookup failed:", userError.message);
+      return verificationUnavailable();
+    }
+
+    // Only a successful lookup that returns no row establishes the account is gone.
     if (!user) {
-      return NextResponse.json({
-        success: false,
-        error: "User not found",
-      });
+      return unauthenticated("User not found");
     }
 
     // Return decoded token data along with subscription status
@@ -62,9 +80,6 @@ export async function POST(request: Request) {
 
   } catch (error) {
     console.error("Token verification error:", error);
-    return NextResponse.json({
-      success: false,
-      error: "Unable to verify token. Please try again.",
-    });
+    return verificationUnavailable();
   }
 }

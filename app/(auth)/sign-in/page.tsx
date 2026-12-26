@@ -13,7 +13,6 @@ import axios from "axios";
 import ForgotPasswordModal from "@/components/ForgotPasswordModal";
 import { checkFirstLoginOnDevice } from "@/lib/deviceLogin";
 import { useAuth } from "@/context/auth-context";
-import { Spinner } from "@/components/ui/spinner";
 import { getSafeReturnUrl } from "@/lib/safe-return-url";
 import { StaffCodeStep } from "@/components/auth/staff-code-step";
 
@@ -39,7 +38,6 @@ export default function SignInPage() {
   const [pendingApproval, setPendingApproval] = useState(false);
   const [staffCodeEmail, setStaffCodeEmail] = useState<string | null>(null);
   const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
-  const [isPending, setIsPending] = useState(true);
 
   const restaurantId = searchParams.get("restaurantId");
 
@@ -48,47 +46,6 @@ export default function SignInPage() {
   useEffect(() => {
     document.title = "Sign In"
   }, [])
-
-  useEffect(() => {
-    const checkAuth = async () => {
-      try {
-        const response = await fetch("/api/auth/verify-token", {
-          method: "POST",
-        });
-        const data = await response.json();
-
-        if (response.ok) {
-          const user = data.user;
-          if (user?.role === "admin") {
-            router.push("/admin/dashboard");
-          } else if (user?.role === "restaurant") {
-            router.push("/dashboard");
-          } else if (user?.role === "user" && nationalOfferRedirect) {
-            router.push(nationalOfferRedirect);
-          } else if (user?.role === "user") {
-            // For users, check subscription access
-            try {
-              const subscriptionData = await fetchProfileAndSubscription();
-              if (subscriptionData.hasAccess) {
-                router.push("/restaurants");
-              } else {
-                console.log("No access during auth check:", subscriptionData.accessReason);
-                // Stay on sign-in page - they'll need to renew subscription
-              }
-            } catch (err) {
-              console.error("Error checking subscription during auth check:", err);
-            }
-          }
-        }
-        setIsPending(false);
-      } catch (err) {
-        router.push("/sign-in");
-        console.error("Auth check error:", err);
-        setIsPending(false);
-      }
-    };
-    checkAuth();
-  }, []);
 
   const fetchProfileAndSubscription = async (): Promise<{ periodEnd: number, hasAccess: boolean, accessReason: string }> => {
     try {
@@ -113,7 +70,7 @@ export default function SignInPage() {
       const role = session?.user?.role;
       if (nationalOfferRedirect && role !== "admin" && role !== "restaurant") {
         sessionStorage.removeItem('triggeredLogin');
-        router.push(nationalOfferRedirect);
+        router.replace(nationalOfferRedirect);
         return;
       }
 
@@ -121,7 +78,7 @@ export default function SignInPage() {
       if (redirectUrl) {
         const subscriptionData = await fetchProfileAndSubscription();
         if (subscriptionData.hasAccess || session?.user?.role === "admin" || session?.user?.role === "restaurant") {
-          router.push(decodeURIComponent(redirectUrl));
+          router.replace(decodeURIComponent(redirectUrl));
           return;
         } else {
           // User doesn't have access but has redirect URL - store it for after payment
@@ -131,10 +88,10 @@ export default function SignInPage() {
       }
 
       if (session?.user?.role === "admin") {
-        router.push("/admin/dashboard");
+        router.replace("/admin/dashboard");
       } else if (session?.user?.role === "restaurant") {
         const res = await axios.get("/api/auth/check-session");
-        router.push("/dashboard");
+        router.replace("/dashboard");
       } else {
         const subscriptionData = await fetchProfileAndSubscription();
         console.log("Subscription data from SSO:", subscriptionData);
@@ -146,15 +103,15 @@ export default function SignInPage() {
           if (session?.user?.email) {
             sessionStorage.setItem('checkoutEmail', session.user.email);
           }
-          router.push("/restaurants");
+          router.replace("/restaurants");
         } else {
           console.log("User has access:", subscriptionData.accessReason);
           const res = await axios.get("/api/auth/check-session");
           // Use redirect URL if available, otherwise default to restaurants
           if (redirectUrl) {
-            router.push(decodeURIComponent(redirectUrl));
+            router.replace(decodeURIComponent(redirectUrl));
           } else {
-            router.push("/restaurants");
+            router.replace("/restaurants");
           }
         }
       }
@@ -258,7 +215,7 @@ export default function SignInPage() {
 
 
       if (nationalOfferRedirect && data?.role !== "admin" && data?.role !== "restaurant") {
-        router.push(nationalOfferRedirect);
+        router.replace(nationalOfferRedirect);
         return;
       }
 
@@ -266,9 +223,9 @@ export default function SignInPage() {
       // checkout is only reached when they choose to start or upgrade Premium.
       if (redirectUrl) {
         if (data?.role !== "restaurant" && data?.role !== "admin") {
-          router.push(getSafeReturnUrl(redirectUrl, "/restaurants"));
+          router.replace(getSafeReturnUrl(redirectUrl, "/restaurants"));
         } else {
-          router.push(decodeURIComponent(redirectUrl));
+          router.replace(decodeURIComponent(redirectUrl));
         }
         return;
       }
@@ -276,7 +233,7 @@ export default function SignInPage() {
       // Redirect based on fromRestaurants or role (no delay)
       // Priority 1: fromRestaurants parameter
       if (fromRestaurants && restaurantId) {
-        router.push(`/restaurant/${restaurantId}`);
+        router.replace(`/restaurant/${restaurantId}`);
         return;
       }
 
@@ -284,18 +241,18 @@ export default function SignInPage() {
       if (data.role === "user") {
         const isFirstLogin = checkFirstLoginOnDevice();
         if (isFirstLogin) {
-          router.push("/how-it-works");
+          router.replace("/how-it-works");
           return;
         }
       }
 
       // Priority 3: Fallback redirect based on role
       if (data.role === "admin") {
-        router.push("/admin/dashboard");
+        router.replace("/admin/dashboard");
       } else if (data.role === "restaurant") {
-        router.push("/dashboard");
+        router.replace("/dashboard");
       } else if (data.role === "user") {
-        router.push("/restaurants");
+        router.replace("/restaurants");
       }
     }
   };
@@ -410,12 +367,6 @@ export default function SignInPage() {
   //     setIsLoading(false);
   //   }
   // };
-  if (isPending) {
-    return (
-      <Spinner />
-    );
-  }
-
   const goToJoin = (plan: "free" | "premium") => {
     const params = new URLSearchParams({ plan });
     const safeReturnUrl = getSafeReturnUrl(redirectUrl, "");

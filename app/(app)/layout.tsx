@@ -11,6 +11,7 @@ import ClientWrapper from "@/components/client-wrapper";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/auth-context";
 import { Spinner } from "@/components/ui/spinner";
+import { Button } from "@/components/ui/button";
 
 // Signed-in customers can always manage their account, whatever their subscription status.
 const ACCOUNT_MANAGEMENT_PATHS = new Set([
@@ -25,7 +26,7 @@ const ACCOUNT_MANAGEMENT_PATHS = new Set([
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { user, authLoading } = useAuth();
+  const { user, authLoading, authUnavailable, checkAuth } = useAuth();
   const subscriptionCheckRef = useRef(false);
   const checkTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [layoutReady, setLayoutReady] = useState(false);
@@ -41,9 +42,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     }
 
     if (!authLoading) {
+      if (!user && authUnavailable) {
+        // Verification could not complete; neither grant access nor treat this as a sign-out.
+        return;
+      }
       if (!user || user.role !== "user") {
         console.error("Unauthorized: Not a user or wrong role");
-        router.push("/sign-in");
+        const returnTo = `${window.location.pathname}${window.location.search}`;
+        router.replace(`/sign-in?redirect=${encodeURIComponent(returnTo)}`);
         return;
       }
       if (user && user.role === "user") {
@@ -59,7 +65,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 setLayoutReady(true);
               } else {
                 // Inactive & not trialing -> send to checkout (not sign-up)
-                router.push("/checkout");
+                router.replace("/checkout");
               }
             } catch (error) {
               // API/network error: don't push a logged-in user anywhere
@@ -75,7 +81,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         setLayoutReady(true);
       }
     }
-  }, [authLoading, user, router, isPublicRestaurantPage, isAccountManagementPage]);
+  }, [authLoading, authUnavailable, user, router, isPublicRestaurantPage, isAccountManagementPage]);
 
   useEffect(() => {
     if (checkTimeoutRef.current) {
@@ -158,6 +164,20 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   if (authLoading) {
     return (
       <Spinner />
+    );
+  }
+
+  if (!user && authUnavailable) {
+    return (
+      <main className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
+        <h1 className="text-lg font-semibold text-foreground text-balance">{"We couldn't confirm you're signed in"}</h1>
+        <p className="max-w-sm text-sm leading-relaxed text-muted-foreground text-pretty">
+          Check your connection and try again. You won&apos;t lose your place.
+        </p>
+        <Button type="button" onClick={() => checkAuth()}>
+          Retry
+        </Button>
+      </main>
     );
   }
 
