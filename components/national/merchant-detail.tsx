@@ -24,9 +24,12 @@ export function MerchantDetail({
   categoriesByOffer,
   recommendations,
   requestedOfferEnded = false,
+  linkOnlyOfferIds = [],
 }: {
   merchant: PublicMerchant
   signedIn: boolean
+  /** Offers that redeem by link only; they get the one-tap "View offer" button for signed-in visitors. */
+  linkOnlyOfferIds?: string[]
   categoriesByOffer: Record<string, string[]>
   recommendations: PublicMerchantSummary[]
   /** A shared or bookmarked ?offer= link points at an offer that is no longer live. */
@@ -122,6 +125,7 @@ export function MerchantDetail({
               offers={merchant.offers}
               signedIn={signedIn}
               categoriesByOffer={categoriesByOffer}
+              linkOnlyOfferIds={linkOnlyOfferIds}
             />
           ) : (
             <p className="rounded-lg border border-gray-200/80 bg-white p-4 text-sm text-gray-700">

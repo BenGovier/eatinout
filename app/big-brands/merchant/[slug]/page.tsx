@@ -8,6 +8,7 @@ import { getMerchantBySlug, listDiscoveryMerchants, MERCHANT_SLUG_PATTERN } from
 import type { DiscoveryMerchant } from "@/lib/national/discovery"
 import { displayCategories, recommendMerchants } from "@/lib/national/recommendations"
 import { MerchantDetail } from "@/components/national/merchant-detail"
+import { listLinkOnlyOfferIds } from "@/lib/national/link-only-offers"
 
 export const dynamic = "force-dynamic"
 
@@ -120,11 +121,14 @@ export default async function MerchantPage({ params, searchParams }: Props) {
   const ownOffers = catalogue.find((entry) => entry.id === merchant.id)?.offers ?? []
   const categoriesByOffer = Object.fromEntries(ownOffers.map((offer) => [offer.id, displayCategories(offer.categories)]))
   const recommendations = recommendMerchants(catalogue, merchant.id)
+  // Guests always see the sign-in gate, so the method type is only read for signed-in visitors.
+  const linkOnlyOfferIds = signedIn ? await listLinkOnlyOfferIds(merchant.offers.map((offer) => offer.id)) : []
 
   return (
     <MerchantDetail
       merchant={merchant}
       signedIn={signedIn}
+      linkOnlyOfferIds={linkOnlyOfferIds}
       categoriesByOffer={categoriesByOffer}
       recommendations={recommendations}
       requestedOfferEnded={requestedOfferEnded}

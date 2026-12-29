@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useId, useRef, useState } from "react"
-import { Check, Share2 } from "lucide-react"
+import { Check, ChevronDown, Copy, Share2 } from "lucide-react"
 import type { PublicMerchantOffer } from "@/lib/national/merchants"
 import { offerHeadline, offerShareText, offerShareUrl, type ShareChannel } from "@/lib/national/offer-share"
 import { trackOfferShare } from "@/lib/national/track-client"
@@ -28,12 +28,17 @@ export function OfferShare({
   merchantSlug,
   merchantName,
   offer,
+  compact = false,
 }: {
   merchantSlug: string
   merchantName: string
   offer: PublicMerchantOffer
+  /** One "Share" button that reveals WhatsApp and copy link, used on one-tap link offers. */
+  compact?: boolean
 }) {
   const headingId = useId()
+  const [expanded, setExpanded] = useState(false)
+  const [canNativeShare, setCanNativeShare] = useState(false)
   const [origin, setOrigin] = useState<string | null>(null)
   const [copyState, setCopyState] = useState<CopyState>("idle")
   const [manualUrl, setManualUrl] = useState<string | null>(null)
@@ -41,6 +46,7 @@ export function OfferShare({
 
   useEffect(() => {
     setOrigin(window.location.origin)
+    setCanNativeShare(typeof navigator.share === "function")
   }, [])
 
   useEffect(() => {
@@ -82,6 +88,77 @@ export function OfferShare({
       const cancelled = error instanceof DOMException && error.name === "AbortError"
       trackOfferShare("native", merchantSlug, offer.id, cancelled ? "cancelled" : "failed")
     }
+  }
+
+  const manualCopy = copyState === "failed" && manualUrl && (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={`${headingId}-url`} className="text-xs font-medium text-gray-700">
+        {"We couldn't copy automatically. Copy this link instead:"}
+      </label>
+      <input
+        ref={manualInputRef}
+        id={`${headingId}-url`}
+        readOnly
+        value={manualUrl}
+        onFocus={(event) => event.currentTarget.select()}
+        className="min-h-10 w-full rounded-md border border-gray-300 bg-white px-2 text-sm text-[#20242B]"
+      />
+    </div>
+  )
+
+  if (compact) {
+    const panelId = `${headingId}-panel`
+    return (
+      <div className="flex flex-col gap-2">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={panelId}
+          onClick={() => setExpanded((open) => !open)}
+          className="flex min-h-9 w-full items-center justify-between text-sm font-medium text-gray-700 hover:text-[#20242B]"
+        >
+          <span className="flex items-center gap-2">
+            <Share2 className="h-4 w-4 text-[#176B4D]" aria-hidden="true" />
+            Share
+          </span>
+          <ChevronDown className={`h-4 w-4 transition-transform ${expanded ? "rotate-180" : ""}`} aria-hidden="true" />
+        </button>
+        <div id={panelId} hidden={!expanded} className="flex flex-col gap-2">
+          <div className="flex gap-2">
+            <a
+              href={whatsappHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => trackOfferShare("whatsapp", merchantSlug, offer.id, "completed")}
+              className={whatsappClass}
+            >
+              <WhatsAppLogo />
+              WhatsApp
+              <span className="sr-only">(opens in a new tab)</span>
+            </a>
+            <button type="button" onClick={copyLink} className={actionClass}>
+              {copyState === "copied" ? (
+                <Check className="h-4 w-4 text-[#176B4D]" aria-hidden="true" />
+              ) : (
+                <Copy className="h-4 w-4 text-[#176B4D]" aria-hidden="true" />
+              )}
+              {copyState === "copied" ? "Link copied" : "Copy link"}
+            </button>
+            {canNativeShare && (
+              <button type="button" onClick={share} className={actionClass}>
+                <Share2 className="h-4 w-4 text-[#176B4D]" aria-hidden="true" />
+                More
+                <span className="sr-only">sharing options</span>
+              </button>
+            )}
+          </div>
+          <p aria-live="polite" className="sr-only">
+            {copyState === "copied" ? "Offer link copied to clipboard." : ""}
+          </p>
+          {manualCopy}
+        </div>
+      </div>
+    )
   }
 
   return (
