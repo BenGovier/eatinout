@@ -1279,6 +1279,10 @@
     justify-content: flex-start;
   }
 
+  .d25-hero .d25-textlink {
+    align-self: flex-start;
+  }
+
   .d25-feed-inner {
     flex-direction: row;
     align-items: center;
