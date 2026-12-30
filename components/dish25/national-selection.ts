@@ -1,6 +1,6 @@
 import type { FeaturedOffer, PublicMerchantSummary } from "@/lib/national/merchants"
 
-export type Dish25Brand = { id: string; name: string; slug: string; logoUrl: string }
+export type Dish25Brand = { id: string; name: string; slug: string; logoUrl: string; logoScale: number }
 
 export type Dish25Highlight = {
   id: string
@@ -29,6 +29,17 @@ const PRIORITY: string[][] = [
   ["stonehouse", "stonehousepizzaandcarvery"],
 ]
 
+// Transparent wordmarks carry extra built-in margin; these scales bring them level with the full-bleed tiles.
+const LOGO_SCALE: Record<string, number> = {
+  pizzaexpress: 1.12,
+  zizzi: 1.1,
+  timhortons: 1.12,
+  prezzo: 1.14,
+  prezzoitalian: 1.14,
+  stonehouse: 1.2,
+  stonehousepizzaandcarvery: 1.2,
+}
+
 function normalise(name: string) {
   return name
     .toLowerCase()
@@ -51,13 +62,19 @@ export function selectNationalBrands(merchants: PublicMerchantSummary[]): Dish25
   for (const merchant of merchants) {
     if (seen.has(merchant.id) || merchant.live_offer_count < 1 || !merchant.logo_url) continue
     seen.add(merchant.id)
-    brands.push({ id: merchant.id, name: merchant.name, slug: merchant.slug, logoUrl: merchant.logo_url })
+    brands.push({
+      id: merchant.id,
+      name: merchant.name,
+      slug: merchant.slug,
+      logoUrl: merchant.logo_url,
+      logoScale: LOGO_SCALE[normalise(merchant.name)] ?? 1,
+    })
   }
   return brands.sort((a, b) => rank(a.name) - rank(b.name) || collator.compare(a.name, b.name))
 }
 
 /** Up to `limit` live offers with imagery, one per brand, following the brand display order. */
-export function selectHighlights(offers: FeaturedOffer[], brands: Dish25Brand[], limit = 2): Dish25Highlight[] {
+export function selectHighlights(offers: FeaturedOffer[], brands: Dish25Brand[], limit = 8): Dish25Highlight[] {
   const order = new Map(brands.map((brand, index) => [brand.slug, index]))
   const used = new Set<string>()
   return offers

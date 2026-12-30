@@ -6,17 +6,17 @@ const steps = [
   {
     icon: Ticket,
     title: "Join EatinOut",
-    body: "Choose Premium and enter DISH25 at checkout for 25% off your membership. Or create a free account for big chain offers.",
+    body: "Go Premium with DISH25 at checkout, or create a free account.",
   },
   {
     icon: MapPin,
     title: "Choose an offer",
-    body: "Find a deal near you and check the days, times and any booking requirements.",
+    body: "Check the days, times and any booking rules.",
   },
   {
     icon: ConciergeBell,
-    title: "Follow the venue's instructions",
-    body: "Redeem by following the instructions on the offer. Independent offers use an EatinOut voucher.",
+    title: "Redeem at the venue",
+    body: "Follow the offer's instructions. Independent offers use an EatinOut voucher.",
   },
 ]
 

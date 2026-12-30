@@ -6,6 +6,7 @@ import { MapPin } from "lucide-react"
 import { CopyCode } from "@/components/dish25/copy-code"
 import { PremiumButton } from "@/components/dish25/offer-provider"
 import { DISH25_ROUTES, restaurantHref } from "@/components/dish25/campaign"
+import type { Dish25Pricing } from "@/components/dish25/premium-pricing"
 
 type ApiOffer = { id: string; title?: string | null; tags?: string[] | null }
 type ApiRestaurant = {
@@ -83,16 +84,16 @@ async function fetchLocal(url: string): Promise<LocalCard[]> {
   return toCards(body.restaurants)
 }
 
-export function LocalOffers() {
+export function LocalOffers({ pricing }: { pricing: Dish25Pricing | null }) {
   const { data, isLoading } = useSWR(SOURCE, fetchLocal, { revalidateOnFocus: false, shouldRetryOnError: false })
 
   return (
     <section className="d25-local" aria-labelledby="d25-local-title" data-home-section="dish25_local">
       <div className="d25-container">
-        <p className="d25-eyebrow d25-eyebrow--red">Premium membership</p>
-        <h2 id="d25-local-title" className="d25-h2">
-          Local favourites. <em>Member prices.</em>
+        <h2 id="d25-local-title" className="d25-h2 d25-h2--stacked">
+          Love eating local? <em>Unlock Premium.</em>
         </h2>
+        <p className="d25-section-lede">Exclusive discounts at independent restaurants near you.</p>
 
         {isLoading && (
           <ul className="d25-local-grid" aria-hidden="true">
@@ -138,6 +139,23 @@ export function LocalOffers() {
         </Link>
 
         <div className="d25-local-cta" data-d25-avoid>
+          {pricing ? (
+            <div className="d25-price">
+              <p className="d25-price-line">
+                <span className="d25-price-was">
+                  <span className="sr-only">Usually </span>
+                  <s>{pricing.regular}</s>
+                </span>
+                <strong className="d25-price-now">{pricing.discounted}</strong>
+                <span className="d25-price-unit">/month</span>
+              </p>
+              <p className="d25-price-note">
+                {`${pricing.percentOff}% off with DISH25${pricing.duration ? ` ${pricing.duration}, then ${pricing.regular}/month` : ""}. Final price shown at checkout.`}
+              </p>
+            </div>
+          ) : (
+            <p className="d25-price-note">Your DISH25 saving and Premium price are shown at checkout before you pay.</p>
+          )}
           <PremiumButton location="local" className="d25-btn d25-btn--primary d25-btn--block" />
           <CopyCode variant="inline" location="local" />
         </div>

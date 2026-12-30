@@ -11,7 +11,7 @@ export function Dish25Hero() {
           alt="A restaurant table with pasta, burrata, steak, fries and spritz cocktails in warm evening light"
           fill
           priority
-          sizes="(min-width: 1024px) 100vw, 100vw"
+          sizes="100vw"
           className="d25-hero-img"
         />
       </div>
@@ -21,10 +21,18 @@ export function Dish25Hero() {
           <span className="d25-nowrap">25% off EatinOut</span> <em>membership</em>
         </h1>
         <p className="d25-hero-lede">
-          Get free offers at big chains. Go Premium for exclusive discounts at local independents.
+          {"Free restaurant offers at the UK's biggest chains. Exclusive local discounts with Premium."}
         </p>
         <PremiumButton location="hero" className="d25-btn d25-btn--primary d25-btn--block" />
         <CopyCode variant="inline" location="hero" />
+        <a
+          href="#d25-national"
+          className="d25-textlink d25-textlink--light"
+          data-home-event="dish25_explore_free_click"
+          data-home-location="hero"
+        >
+          Explore free restaurant offers
+        </a>
       </div>
     </section>
   )

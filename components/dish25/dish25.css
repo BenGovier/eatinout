@@ -57,11 +57,12 @@
   padding: 0 20px;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 12px;
 }
 
 .d25-header-eatinout {
-  width: 118px;
+  width: 112px;
   height: auto;
 }
 
@@ -72,20 +73,9 @@
 }
 
 .d25-header-partner {
-  position: relative;
   display: block;
-  width: 128px;
-  height: 38px;
-  overflow: hidden;
-}
-
-.d25-header-partner img {
-  position: absolute;
-  width: 136px;
-  height: 136px;
-  max-width: none;
-  left: -4px;
-  top: -53px;
+  width: 118px;
+  height: auto;
 }
 
 /* Eyebrows and headings */
@@ -127,6 +117,25 @@
 
 .d25-h2 em {
   color: var(--d25-red);
+}
+
+.d25-h2--stacked {
+  margin: 0;
+  text-align: center;
+}
+
+.d25-h2--stacked em {
+  display: block;
+}
+
+.d25-section-lede {
+  margin: 10px auto 0;
+  max-width: 34ch;
+  text-align: center;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--d25-muted);
+  text-wrap: pretty;
 }
 
 /* Buttons */
@@ -205,6 +214,14 @@
   color: var(--d25-red);
 }
 
+.d25-textlink--light {
+  color: var(--d25-white);
+}
+
+.d25-textlink--light:hover {
+  color: var(--d25-gold);
+}
+
 .d25-textlink--center {
   display: block;
   width: fit-content;
@@ -229,7 +246,7 @@
 .d25-hero-media {
   position: relative;
   /* Small phones lose image height first so the CTA and code stay in the first screen. */
-  height: clamp(170px, calc(100svh - var(--d25-header-h) - 392px), 470px);
+  height: clamp(150px, calc(100svh - var(--d25-header-h) - 420px), 340px);
 }
 
 .d25-hero-img {
@@ -332,34 +349,25 @@
 
 .d25-brands {
   list-style: none;
-  margin: 20px 0 0;
+  margin: 24px 0 0;
   padding: 0;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.d25-brands li[data-extra="true"] {
-  display: none;
-}
-
-.d25-brands[data-expanded="true"] li[data-extra="true"] {
-  display: block;
+  gap: 8px;
 }
 
 .d25-brand {
   display: block;
   aspect-ratio: 1 / 1;
-  border-radius: 14px;
+  border-radius: 12px;
   overflow: hidden;
   background: var(--d25-white);
   box-shadow: 0 0 0 1px var(--d25-line);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  transition: box-shadow 0.15s ease;
 }
 
 .d25-brand:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 0 0 1px var(--d25-line), 0 8px 18px rgba(25, 15, 12, 0.08);
+  box-shadow: 0 0 0 1.5px var(--d25-ink);
 }
 
 .d25-brand img {
@@ -367,6 +375,268 @@
   height: 100%;
   object-fit: contain;
   display: block;
+}
+
+/* Offer carousel */
+.d25-carousel-wrap {
+  margin-top: 36px;
+}
+
+.d25-carousel {
+  list-style: none;
+  margin: 0;
+  padding: 4px 20px 12px;
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: 20px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.d25-carousel::-webkit-scrollbar {
+  display: none;
+}
+
+.d25-carousel-item {
+  flex: 0 0 76%;
+  max-width: 300px;
+  scroll-snap-align: start;
+}
+
+.d25-offer-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--d25-cream);
+  color: var(--d25-ink);
+  text-decoration: none;
+  box-shadow: 0 0 0 1px var(--d25-line);
+}
+
+.d25-offer-media {
+  position: relative;
+  display: block;
+  aspect-ratio: 4 / 3;
+  background: var(--d25-line);
+}
+
+.d25-offer-media > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.d25-offer-logo {
+  position: absolute;
+  left: 12px;
+  bottom: -18px;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--d25-white);
+  box-shadow: 0 0 0 2px var(--d25-white), 0 4px 10px rgba(25, 15, 12, 0.15);
+}
+
+.d25-offer-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.d25-offer-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 4px;
+  padding: 26px 14px 14px;
+}
+
+.d25-offer-brand {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--d25-muted);
+}
+
+.d25-offer-title {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.d25-offer-terms {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--d25-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.d25-offer-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: auto;
+  padding-top: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--d25-red);
+}
+
+.d25-offer-card:focus-visible {
+  outline: 3px solid var(--d25-gold);
+  outline-offset: 3px;
+}
+
+/* Dishcover collaboration */
+.d25-collab {
+  background: var(--d25-espresso);
+  color: var(--d25-white);
+  padding: 40px 0;
+}
+
+.d25-collab-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  text-align: center;
+}
+
+.d25-collab-badge {
+  width: 112px;
+  height: 112px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.d25-collab-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.d25-collab-title {
+  margin: 0;
+  font-size: clamp(22px, 6vw, 30px);
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.d25-collab-title em {
+  color: var(--d25-gold);
+}
+
+.d25-collab .d25-code-line {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.d25-collab .d25-code-chip {
+  color: var(--d25-white);
+  border-color: rgba(255, 218, 155, 0.6);
+}
+
+/* Premium price */
+.d25-price {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.d25-price-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+}
+
+.d25-price-was {
+  font-size: 18px;
+  color: var(--d25-muted);
+}
+
+.d25-price-now {
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--d25-ink);
+}
+
+.d25-price-unit {
+  font-size: 15px;
+  color: var(--d25-muted);
+}
+
+.d25-price-note {
+  margin: 0;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--d25-muted);
+}
+
+/* Campaign footer */
+.d25-campaign-footer {
+  background: var(--d25-white);
+  border-top: 1px solid var(--d25-line);
+  padding: 28px 0 calc(96px + env(safe-area-inset-bottom));
+}
+
+.d25-campaign-footer-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+}
+
+.d25-campaign-footer-logo {
+  width: 104px;
+  height: auto;
+  display: block;
+}
+
+.d25-campaign-footer-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  gap: 20px;
+}
+
+.d25-campaign-footer-links a {
+  display: inline-block;
+  padding: 6px 0;
+  color: var(--d25-ink);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.d25-campaign-footer-links a:hover {
+  text-decoration: underline;
+}
+
+.d25-campaign-footer-copy {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--d25-muted);
 }
 
 .d25-showall {
@@ -603,7 +873,7 @@
 .d25-feed-media {
   border-radius: 18px;
   overflow: hidden;
-  aspect-ratio: 3 / 2;
+  aspect-ratio: 16 / 9;
 }
 
 .d25-feed-media img {
@@ -620,11 +890,11 @@
 
 .d25-steps {
   list-style: none;
-  margin: 24px 0 28px;
+  margin: 20px 0 24px;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 14px;
 }
 
 .d25-steps li {
@@ -874,32 +1144,42 @@
   }
 
   .d25-header-partner {
-    width: 150px;
-    height: 44px;
-  }
-
-  .d25-header-partner img {
-    width: 158px;
-    height: 158px;
-    left: -4px;
-    top: -62px;
+    width: 140px;
   }
 
   .d25-brands {
     grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 16px;
+    gap: 14px;
   }
 
-  .d25-brands li[data-extra="true"] {
-    display: block;
+  .d25-carousel {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding-inline: 32px;
+    scroll-padding-inline: 32px;
   }
 
-  .d25-showall {
-    display: none;
+  .d25-carousel-item {
+    flex-basis: 280px;
   }
 
-  .d25-highlights {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .d25-collab-inner {
+    flex-direction: row;
+    justify-content: center;
+    text-align: left;
+    gap: 32px;
+  }
+
+  .d25-collab-copy {
+    align-items: flex-start;
+  }
+
+  .d25-collab .d25-code-line {
+    justify-content: flex-start;
+  }
+
+  .d25-campaign-footer {
+    padding-bottom: 32px;
   }
 
   .d25-free-cta {

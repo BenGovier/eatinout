@@ -6,46 +6,21 @@ import type { Dish25Brand, Dish25Highlight } from "@/components/dish25/national-
 
 export function NationalBrands({ brands, highlights }: { brands: Dish25Brand[]; highlights: Dish25Highlight[] }) {
   return (
-    <section className="d25-national" aria-labelledby="d25-national-title" data-home-section="dish25_national">
+    <section
+      id="d25-national"
+      className="d25-national"
+      aria-labelledby="d25-national-title"
+      data-home-section="dish25_national"
+    >
       <div className="d25-container">
-        <p className="d25-eyebrow d25-eyebrow--red">Free with an account</p>
-        <h2 id="d25-national-title" className="d25-h2">
-          Big names. <em>Free offers.</em>
+        <h2 id="d25-national-title" className="d25-h2 d25-h2--stacked">
+          Big brands. <em>Free restaurant offers.</em>
         </h2>
+        <p className="d25-section-lede">Create a free account. No subscription required.</p>
 
         {brands.length > 0 && <BrandGrid brands={brands} />}
 
-        {highlights.length > 0 && (
-          <ul className="d25-highlights" aria-label="Current big chain offers">
-            {highlights.map((offer) => (
-              <li key={offer.id}>
-                <Link
-                  href={merchantHref(offer.brandSlug)}
-                  className="d25-highlight"
-                  data-merchant-slug={offer.brandSlug}
-                  aria-label={`${offer.dealLabel} at ${offer.brandName}. ${offer.title}. View offer`}
-                >
-                  <span className="d25-highlight-media">
-                    <img src={offer.imageUrl} alt="" width={240} height={180} loading="lazy" decoding="async" />
-                  </span>
-                  <span className="d25-highlight-body">
-                    <span className="d25-highlight-brand">{offer.brandName}</span>
-                    <span className="d25-highlight-deal">{offer.dealLabel}</span>
-                    <span className="d25-highlight-title">{offer.title}</span>
-                    {offer.restrictions && <span className="d25-highlight-terms">{offer.restrictions}</span>}
-                    <span className="d25-highlight-cta">
-                      View offer
-                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                    </span>
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-
         <div className="d25-free-cta" data-d25-avoid>
-          <p className="d25-free-note">No paid membership needed.</p>
           <Link
             href={DISH25_ROUTES.free}
             className="d25-btn d25-btn--outline d25-btn--block"
@@ -54,15 +29,53 @@ export function NationalBrands({ brands, highlights }: { brands: Dish25Brand[]; 
           >
             Create a free account
           </Link>
-          <Link
-            href={DISH25_ROUTES.chains}
-            className="d25-textlink"
-            data-home-event="dish25_chains_click"
-            data-home-location="national"
-          >
-            Browse all big chain offers
-          </Link>
         </div>
+      </div>
+
+      {highlights.length > 0 && (
+        <div className="d25-carousel-wrap">
+          <ul className="d25-carousel" aria-label="Current big chain offers">
+            {highlights.map((offer) => (
+              <li key={offer.id} className="d25-carousel-item">
+                <Link
+                  href={merchantHref(offer.brandSlug)}
+                  className="d25-offer-card"
+                  data-merchant-slug={offer.brandSlug}
+                  aria-label={`${offer.brandName}: ${offer.title}. View offer`}
+                >
+                  <span className="d25-offer-media">
+                    <img src={offer.imageUrl} alt="" width={480} height={360} loading="lazy" decoding="async" />
+                    {offer.brandLogoUrl && (
+                      <span className="d25-offer-logo">
+                        <img src={offer.brandLogoUrl} alt="" width={96} height={96} loading="lazy" decoding="async" />
+                      </span>
+                    )}
+                  </span>
+                  <span className="d25-offer-body">
+                    <span className="d25-offer-brand">{offer.brandName}</span>
+                    <span className="d25-offer-title">{offer.title}</span>
+                    {offer.restrictions && <span className="d25-offer-terms">{offer.restrictions}</span>}
+                    <span className="d25-offer-cta">
+                      View offer
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="d25-container">
+        <Link
+          href={DISH25_ROUTES.chains}
+          className="d25-textlink d25-textlink--center"
+          data-home-event="dish25_chains_click"
+          data-home-location="national"
+        >
+          Browse all big chain offers
+        </Link>
       </div>
     </section>
   )

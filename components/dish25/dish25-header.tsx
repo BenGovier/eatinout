@@ -6,10 +6,13 @@ export function Dish25Header() {
         <span className="d25-header-x" aria-hidden="true">
           {"×"}
         </span>
-        {/* The supplied artwork is a circular badge; this window crops it to the wordmark band without altering the file. */}
-        <span className="d25-header-partner">
-          <img src="/images/dish25/dishcover-in-food.webp" alt="Dishcover in Food" width={1254} height={1254} />
-        </span>
+        <img
+          src="/images/dish25/dishcover-wordmark.webp"
+          alt="Dishcover in Food"
+          width={648}
+          height={191}
+          className="d25-header-partner"
+        />
       </div>
     </header>
   )
