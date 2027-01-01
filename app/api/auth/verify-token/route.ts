@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import jwt from "jsonwebtoken";
 import { cookies } from "next/headers";
 import supabaseAdmin from "@/lib/supabase/admin";
+import { liveGuardDeps } from "@/lib/admin/guard";
+import { resolveStaffToken } from "@/lib/admin/session";
 
 const JWT_SECRET = process.env.JWT_SECRET as string;
 
@@ -61,6 +63,17 @@ export async function POST(request: Request) {
     // Only a successful lookup that returns no row establishes the account is gone.
     if (!user) {
       return unauthenticated("User not found");
+    }
+
+    // The admin area only accepts a live, code-verified staff session. Applying the same
+    // check here stops sign-in sending a pre-staff or ended admin token to a dashboard that
+    // will redirect it straight back, which looped indefinitely.
+    if (user.role === "admin") {
+      const staff = await resolveStaffToken(token, liveGuardDeps);
+      if (!staff.ok) {
+        if (staff.status === 503) return verificationUnavailable();
+        return unauthenticated("Please sign in again");
+      }
     }
 
     // Return decoded token data along with subscription status
