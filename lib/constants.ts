@@ -40,7 +40,7 @@ export function isRestaurantDistanceFilterSelection(
   );
 }
 
-/** Default radius when callers omit `maxDistanceMiles` (browse pages, etc.). */
+/** Fallback radius when `maxDistanceMiles` is sent with an unsupported value. Omitting it applies no radius. */
 export const DEFAULT_RESTAURANT_DISTANCE_FILTER_MILES: RestaurantDistanceFilterMiles = 25;
 
 /** Default map distance control: no geo filtering. */

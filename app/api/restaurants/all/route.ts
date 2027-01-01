@@ -1,9 +1,6 @@
 import { NextResponse } from "next/server";
-import {
-  DEFAULT_MAP_CENTER_LAT_LNG,
-  DEFAULT_RESTAURANT_DISTANCE_FILTER_MILES,
-  isRestaurantDistanceFilterMiles,
-} from "@/lib/constants";
+import { DEFAULT_MAP_CENTER_LAT_LNG } from "@/lib/constants";
+import { resolveRestaurantRadiusMiles } from "@/lib/restaurant-radius-filter";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import {
   parseMealTimeRange,
@@ -238,13 +235,7 @@ export async function GET(request: Request) {
     const distanceFilterAll =
       maxDistanceMilesRaw?.trim().toLowerCase() === "all";
 
-    let maxDistanceMiles: number = DEFAULT_RESTAURANT_DISTANCE_FILTER_MILES;
-    if (maxDistanceMilesRaw && !distanceFilterAll) {
-      const parsed = parseInt(maxDistanceMilesRaw, 10);
-      if (isRestaurantDistanceFilterMiles(parsed)) {
-        maxDistanceMiles = parsed;
-      }
-    }
+    const radiusMiles = resolveRestaurantRadiusMiles(maxDistanceMilesRaw);
 
     let originLat: number = DEFAULT_MAP_CENTER_LAT_LNG.lat;
     let originLng: number = DEFAULT_MAP_CENTER_LAT_LNG.lng;
@@ -328,9 +319,10 @@ export async function GET(request: Request) {
     }
 
     // Distance filter (lat/lng + haversine; same radius logic as the old 2dsphere $centerSphere).
-    // Welcome / area browse omit user coords — do not apply default radius (see skipGeoFilter).
+    // Only an explicit `maxDistanceMiles` (map distance control) applies a radius; callers that
+    // omit it get every eligible restaurant. Area browse without user coords also skips it.
     // `maxDistanceMiles=all` skips radius only; response still includes distances from origin for sort/UI.
-    if (!skipGeoFilter && !distanceFilterAll) {
+    if (!skipGeoFilter && radiusMiles !== null) {
       restaurants = restaurants.filter(
         (r) =>
           typeof r.lat === "number" &&
@@ -338,7 +330,7 @@ export async function GET(request: Request) {
           Number.isFinite(r.lat) &&
           Number.isFinite(r.lng) &&
           haversineDistanceMiles(originLat, originLng, r.lat, r.lng) <=
-            maxDistanceMiles,
+            radiusMiles,
       );
     }
 
